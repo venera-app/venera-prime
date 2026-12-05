@@ -1,0 +1,17 @@
+flutter_app: 
+  command: venera
+  arch: {{Arch}}
+  parent: /usr/local/lib
+  nonInteractive: true
+
+control:
+  Package: venera
+  Version: {{Version}}
+  Architecture: {{Architecture}}
+  Priority: optional
+  Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+  Maintainer: nyne
+  Description: Venera Prime
+  
+#options:
+#  exec_out_dir: debian/packages
