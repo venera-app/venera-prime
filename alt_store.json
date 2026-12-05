@@ -13,15 +13,15 @@
       "bundleIdentifier": "com.github.wgh136.venera.prime",
       "developerName": "Venera Prime contributors",
       "subtitle": "A comic reader that supports reading local and network comics",
-      "version": "2.8.2",
-      "versionDate": "2026-11-28",
-      "versionDescription": "Venera Prime 2.8.2\n\n本次更新\n\n- 取消下载后清理残留 #60（@JieZhiF）：取消时会等正在写入的文件结束，清理本次任务创建的内容，保留原有页面。刷新本地库时会跳过带有未完成下载标记的目录。此前留下的目录可在「设置 → 应用 → 清理已放弃的下载」中选择并确认清理。\n- Android 授权目录续传 #59（@JieZhiF）：使用系统文件选择器授权的目录时，恢复下载会在后台按章节批量读取文件名和大小，减少逐页查询造成的界面停顿。空文件和标记为失败的页面会重新下载。\n- 阅读页边距实时预览 #57（@suppermanzero）：拖动页边距滑块即可看到当前页面宽度变化，瀑布流也会应用新边距。高度较小的横屏下，页边距与进度控件并排显示。\n\n请更新后验证并反馈\n\n请以上问题的提出者安装 2.8.2，按原步骤复查。已解决请在原 issue 留言确认并关闭；仍可复现请附版本、系统与设备、漫画源、步骤和必要的日志或录屏。已关闭的问题也可继续留言或重新打开。请遮盖账号、密码、令牌和 WebDAV 私有地址。关联 issue 将保持开放，等待原设备、漫画源及服务端的实际反馈。\n\n历史待确认问题\n\n以下为此前版本已有改动的复查项。\n\n| 相关 issue | 提出者 | 请复查的行为 |\n| --- | --- | --- |\n| #45 | @Arteiimis | 在原 Windows 环境导入约 674.7 MiB 的 ZIP/CBZ，检查能否完成解压。 |\n\n验证范围\n\n下载取消和续传、阅读页边距和瀑布流已做本地自动化回归。Android 真机此前使用测试存储提供程序批量读取了 1,327 张模拟图片，并检查了零字节文件识别。反馈者设备上整本漫画暂停后续传的表现，以及取消下载和调整边距的实际手势操作，仍待复查。\n",
-      "downloadURL": "https://github.com/venera-app/venera-prime/releases/download/v2.8.2/venera-prime-ios-2.8.2%2B282.ipa",
+      "version": "2.8.3",
+      "versionDate": "2026-12-05",
+      "versionDescription": "Venera Prime 2.8.3\n\n库迁移测试包\n",
+      "downloadURL": "https://github.com/venera-app/venera-prime/releases/download/v2.8.3/venera-prime-ios-2.8.3%2B283.ipa",
       "localizedDescription": "A comic reader that supports reading local and network comics",
       "iconURL": "https://raw.githubusercontent.com/venera-app/venera-prime/master/assets/app_icon.png",
       "tintColor": "#0784FC",
       "category": "utilities",
-      "size": 16738680,
+      "size": 16739226,
       "appPermissions": {
         "entitlements": [
           "application-identifier",
@@ -39,6 +39,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.8.3",
+          "buildVersion": "283",
+          "date": "2026-12-05",
+          "localizedDescription": "Venera Prime 2.8.3\n\n库迁移测试包\n",
+          "downloadURL": "https://github.com/venera-app/venera-prime/releases/download/v2.8.3/venera-prime-ios-2.8.3%2B283.ipa",
+          "size": 16739226,
+          "minOSVersion": "14.0"
+        },
         {
           "version": "2.8.2",
           "buildVersion": "282",
@@ -124,6 +133,16 @@
     }
   ],
   "news": [
+    {
+      "appID": "com.github.wgh136.venera.prime",
+      "caption": "A new Venera Prime version is available.",
+      "date": "2026-12-05T11:40:58Z",
+      "identifier": "release-v2.8.3",
+      "notify": true,
+      "tintColor": "#0784FC",
+      "title": "Venera Prime 2.8.3",
+      "url": "https://github.com/venera-app/venera-prime/releases/tag/v2.8.3"
+    },
     {
       "appID": "com.github.wgh136.venera.prime",
       "caption": "A new Venera Prime version is available.",
