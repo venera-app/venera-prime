@@ -75,9 +75,17 @@ abstract final class ArchiveSecurity {
     }
   }
 
-  static Future<void> extractZip(File input, Directory output) async {
+  static Future<void> checkBackupZip(File input) =>
+      extractZip(input, input.parent, manualBackup: true, checkOnly: true);
+
+  static Future<void> extractZip(
+    File input,
+    Directory output, {
+    bool manualBackup = false,
+    bool checkOnly = false,
+  }) async {
     final archiveBytes = await input.length();
-    if (archiveBytes > maxArchiveBytes) {
+    if (archiveBytes > (manualBackup ? 16 * maxTotalBytes : maxArchiveBytes)) {
       throw const FormatException('Archive is too large');
     }
     final stream = archive_pkg.InputFileStream(input.path);
@@ -91,6 +99,8 @@ abstract final class ArchiveSecurity {
       // archive's lazy entry objects can report zero on every platform.
       // Preflight the directory before decoding content (including symlinks).
       var total = 0;
+      var downloadBytes = 0;
+      var downloadFiles = 0;
       for (final entry in directory.fileHeaders) {
         final target = safeTarget(root, entry.filename);
         if (!seen.add(target)) {
@@ -104,13 +114,23 @@ abstract final class ArchiveSecurity {
           throw const FormatException('Archive entry is too large');
         }
         verifiedSizes[entry.filename] = size;
+        if (manualBackup && entry.filename.startsWith('downloads/')) {
+          downloadBytes += size;
+          downloadFiles++;
+        }
         total += size;
       }
       _checkLimits(
-        entries: directory.fileHeaders.length,
-        totalBytes: total,
-        archiveBytes: archiveBytes,
+        entries: directory.fileHeaders.length - downloadFiles,
+        totalBytes: total - downloadBytes,
+        archiveBytes: manualBackup && downloadFiles > 0 ? 0 : archiveBytes,
       );
+      if (downloadBytes > 16 * maxTotalBytes ||
+          downloadFiles > 200000 ||
+          total > archiveBytes * maxCompressionRatio) {
+        throw const FormatException('Download backup exceeds allowed size');
+      }
+      if (checkOnly) return;
       stream.position = 0;
       final archive = archive_pkg.ZipDecoder().decodeStream(stream);
       await output.create(recursive: true);
@@ -158,13 +178,17 @@ abstract final class ArchiveSecurity {
               );
             }
           }
-          if (extractedByNative) continue;
+          if (extractedByNative) {
+            entry.clear();
+            continue;
+          }
           if (content == null || content.length != expectedSize) {
             throw const FormatException('Archive entry could not be read');
           }
           final targetFile = File(target);
           await targetFile.parent.create(recursive: true);
           await targetFile.writeAsBytes(content, flush: true);
+          entry.clear(); // Release page pixels/bytes before extracting the next file.
         }
       } finally {
         nativeArchive?.close();
@@ -224,13 +248,17 @@ abstract final class ArchiveSecurity {
     }
   }
 
-  static Future<void> extract(File input, Directory output) async {
+  static Future<void> extract(
+    File input,
+    Directory output, {
+    bool manualBackup = false,
+  }) async {
     final header = await input
         .openRead(0, 32)
         .fold<List<int>>(<int>[], (all, chunk) => all..addAll(chunk));
     final name = input.path.toLowerCase();
     if (header.length >= 2 && header[0] == 0x50 && header[1] == 0x4b) {
-      await extractZip(input, output);
+      await extractZip(input, output, manualBackup: manualBackup);
     } else if (name.endsWith('.7z') ||
         (header.length >= 6 &&
             header[0] == 0x37 &&

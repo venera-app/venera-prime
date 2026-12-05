@@ -17,12 +17,14 @@ class LocalComicImageProvider
 
   @override
   Future<Uint8List> load(chunkEvents, checkStop) async {
-    File? file = comic.coverFile;
-    if(! await file.exists()) {
+    File? file = await openFileAsync(
+      FilePath.join(comic.baseDir, comic.cover),
+    );
+    if (!await file.exists()) {
       file = null;
       // Stored comic directories are relative to the configured local root.
-      var dir = Directory(comic.baseDir);
-      if (! await dir.exists()) {
+      var dir = await openDirectoryAsync(comic.baseDir);
+      if (!await dir.exists()) {
         throw "Error: Comic not found.";
       }
       Directory? firstDir;

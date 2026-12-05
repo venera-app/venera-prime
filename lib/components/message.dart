@@ -416,6 +416,7 @@ Future<void> showInputDialog({
   String? hintText,
   required FutureOr<Object?> Function(String) onConfirm,
   String? initialValue,
+  bool selectInitialValue = false,
   String confirmText = "Confirm",
   String cancelText = "Cancel",
   RegExp? inputValidator,
@@ -423,6 +424,7 @@ Future<void> showInputDialog({
   Uint8List? imageData,
 }) {
   var controller = TextEditingController(text: initialValue);
+  if (selectInitialValue && initialValue != null) controller.selection = TextSelection(baseOffset: 0, extentOffset: initialValue.length);
   bool isLoading = false;
   String? error;
 

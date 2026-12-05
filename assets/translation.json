@@ -1,5 +1,10 @@
 {
   "zh_CN": {
+    "Category layout": "分类布局",
+    "Auto wrap": "自动换行",
+    "Horizontal scrolling": "单行横滑",
+    "Accounts and settings only": "仅账号与配置",
+    "Include downloaded comics": "含已下载漫画",
     "Clean abandoned downloads": "清理已放弃的下载",
     "No abandoned downloads": "没有已放弃的下载",
     "Delete folder and all its files?": "删除此目录及其中的所有文件？",
@@ -93,6 +98,7 @@
     "Next image": "后移一张图片",
     "Show two pages side by side in portrait and landscape": "横屏和竖屏均并排显示两页",
     "Please finish or cancel downloads before changing the storage path": "请先完成或取消下载，再更换存储路径",
+    "Migration cancelled": "已取消迁移",
     "Manual binding": "手动绑定",
     "Select source library": "选择源目录",
     "Bind source": "绑定漫画源",
@@ -758,6 +764,11 @@
     "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "阅读漫画或左滑可标记已看完最新章节，仍保留追更。"
   },
   "zh_TW": {
+    "Category layout": "分類版面",
+    "Auto wrap": "自動換行",
+    "Horizontal scrolling": "單行橫滑",
+    "Accounts and settings only": "僅帳號與設定",
+    "Include downloaded comics": "含已下載漫畫",
     "Clean abandoned downloads": "清理已放棄的下載",
     "No abandoned downloads": "沒有已放棄的下載",
     "Delete folder and all its files?": "刪除此目錄及其中的所有檔案？",
@@ -842,6 +853,7 @@
     "Next image": "後移一張圖片",
     "Show two pages side by side in portrait and landscape": "橫向和直向均並排顯示兩頁",
     "Please finish or cancel downloads before changing the storage path": "請先完成或取消下載，再更換儲存路徑",
+    "Migration cancelled": "已取消遷移",
     "Manual binding": "手動綁定",
     "Select source library": "選擇來源目錄",
     "Bind source": "綁定漫畫來源",

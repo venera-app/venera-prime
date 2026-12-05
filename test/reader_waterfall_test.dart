@@ -189,7 +189,16 @@ void main() {
       appdata.settings['comicChapterReadingOrder'] = <String, dynamic>{};
       tester.view.physicalSize = const Size(800, 360);
       await settle();
-      await tester.tapAt(tester.getRect(find.byType(Reader)).center);
+      final center = tester.getRect(find.byType(Reader)).center;
+      await tester.flingFrom(center, const Offset(0, -80), 950);
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 250));
+      final toolbar = find
+          .byKey(const Key('reader-page-margin-toggle'))
+          .hitTestable();
+      expect(toolbar, findsNothing, reason: 'the tap stopped a fling');
+      await tester.tapAt(center);
       await settle();
       await tester.tap(find.byKey(const Key('reader-page-margin-toggle')));
       await settle();

@@ -36,6 +36,9 @@ class ReaderImageProvider
   final bool enableResize;
 
   @override
+  bool get limitTextureSize => defaultTargetPlatform == TargetPlatform.android;
+
+  @override
   Future<Uint8List> load(chunkEvents, checkStop) async {
     Uint8List? imageBytes;
     if (imageKey.startsWith('file://')) {

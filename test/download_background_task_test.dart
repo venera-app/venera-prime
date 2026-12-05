@@ -1,3 +1,4 @@
+import 'package:path/path.dart' as paths;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -117,10 +118,11 @@ void main() {
           comic: comic(),
           chapters: ['one'],
         ).toJson(),
-        'path': dir.path,
+        'path': '${dir.path}/.',
         'createdFiles': [added.path],
       })!;
       manager.downloadingTasks.add(task);
+      await expectLater(manager.deleteAbandonedDownload(dir), throwsStateError);
       expect(await manager.abandonedDownloads(), isEmpty);
       expect((await manager.refresh()).discovered, 0);
       task.cancel();
@@ -130,7 +132,13 @@ void main() {
       expect(added.existsSync(), false);
       expect(old.readAsBytesSync(), [1]);
       expect(marker.existsSync(), true);
-      expect((await manager.abandonedDownloads()).single.path, dir.path);
+      expect(
+        paths.equals(
+          (await manager.abandonedDownloads()).single.path,
+          dir.path,
+        ),
+        isTrue,
+      );
       expect((await manager.refresh()).discovered, 0);
       await manager.deleteAbandonedDownload(dir);
       expect(dir.existsSync(), false);

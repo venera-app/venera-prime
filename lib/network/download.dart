@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:path/path.dart' as paths;
 
+import 'package:flutter_saf/flutter_saf.dart' show AndroidDirectory;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:venera/foundation/app.dart';
@@ -266,7 +268,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         for (final name in _createdFiles) {
           final file = File(name);
           if (!manager.isManagedPath(name) ||
-              !(file.parent.path == root || file.parent.parent.path == root)) {
+              !(paths.equals(file.parent.path, root) ||
+                  paths.equals(file.parent.parent.path, root))) {
             continue;
           }
           if (await file.exists()) await file.delete();
@@ -384,17 +387,18 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     await Directory(path!).joinFile(_downloadInfoFileName).deleteIgnoreError();
   }
 
-  Directory _chapterDirectory(String chapterId) {
-    return Directory(
-      FilePath.join(path!, LocalManager.getChapterDirectoryName(chapterId)),
+  String _chapterDirectoryPath(String chapterId) {
+    return FilePath.join(
+      path!,
+      LocalManager.getChapterDirectoryName(chapterId),
     );
   }
 
-  Directory _currentSaveDirectory() {
+  String _currentSaveDirectoryPath() {
     if (comic!.chapters != null) {
-      return _chapterDirectory(_images!.keys.elementAt(_chapter));
+      return _chapterDirectoryPath(_images!.keys.elementAt(_chapter));
     }
-    return Directory(path!);
+    return path!;
   }
 
   Iterable<String> _requestedChapterIds() sync* {
@@ -433,10 +437,13 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     final result = <String, Set<int>>{};
     for (final entry in _images!.entries) {
       if (!_isRunning) break;
-      final dir = comic!.chapters == null
-          ? Directory(path!)
-          : _chapterDirectory(entry.key);
-      result[entry.key] = await _downloadedPageIndexes(dir, entry.value.length);
+      final dirPath = comic!.chapters == null
+          ? path!
+          : _chapterDirectoryPath(entry.key);
+      result[entry.key] = await _downloadedPageIndexes(
+        dirPath,
+        entry.value.length,
+      );
     }
     return result;
   }
@@ -454,20 +461,26 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     int index,
     Object error,
   ) async {
-    if (!saveTo.existsSync()) {
-      saveTo.createSync(recursive: true);
+    if (!await saveTo.exists()) {
+      await saveTo.create(recursive: true);
     }
-    var file = saveTo.joinFile("$index.png");
+    var file = await openFileAsync(FilePath.join(saveTo.path, "$index.png"));
     await _recordNewFile(file);
     await file.writeAsBytes(base64Decode(_skippedImagePlaceholderBase64));
-    var errorFile = saveTo.joinFile(".$index.error.txt");
+    var errorFile = await openFileAsync(
+      FilePath.join(saveTo.path, ".$index.error.txt"),
+    );
     await _recordNewFile(errorFile);
     await errorFile.writeAsBytes(utf8.encode(error.toString()));
+    (_failedPageIndexes[saveTo.path] ??= {}).add(index);
     _skippedImageCount++;
   }
 
+  final _existingSafPages = <String, Set<String>>{};
+  final _failedPageIndexes = <String, Set<int>>{};
+
   Future<Set<int>> _downloadedPageIndexes(
-    Directory directory,
+    String directoryPath,
     int count,
   ) async {
     final indexes = <int>{};
@@ -486,19 +499,24 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       }
     }
 
-    if (directory.path.startsWith('android://')) {
+    if (directoryPath.startsWith('android://')) {
       final sizes = await const MethodChannel(
         'flutter_saf/metadata',
-      ).invokeMapMethod<String, int>('fileSizes', directory.path);
+      ).invokeMapMethod<String, int>('fileSizes', directoryPath);
       if (sizes == null) throw StateError('Missing SAF directory listing');
       sizes.forEach(inspect);
-    } else if (await directory.exists()) {
-      await for (final entity in directory.list(followLinks: false)) {
-        if (entity is File) {
-          inspect(entity.name, await File(entity.path).length());
+      _existingSafPages[directoryPath] = sizes.keys.toSet();
+    } else {
+      final directory = Directory(directoryPath);
+      if (await directory.exists()) {
+        await for (final entity in directory.list(followLinks: false)) {
+          if (entity is File) {
+            inspect(entity.name, await File(entity.path).length());
+          }
         }
       }
     }
+    _failedPageIndexes[directoryPath] = failed;
     return indexes..removeAll(failed);
   }
 
@@ -668,7 +686,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
 
     if (restoringOwnedDirectory &&
-        !await _matchesDirectoryOwner(Directory(path!))) {
+        !await _matchesDirectoryOwner(await openDirectoryAsync(path!))) {
       throw StateError('Download folder has changed since the task was saved');
     }
     await _writeDownloadInfo();
@@ -691,7 +709,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           throw "Failed to download cover";
         }
         var fileType = detectFileType(data);
-        var file = File(FilePath.join(path!, "cover${fileType.ext}"));
+        var file = await openFileAsync(
+          FilePath.join(path!, "cover${fileType.ext}"),
+        );
         if (!_isRunning) throw StateError("Download stopped");
         if (!await file.exists()) {
           await _recordNewFile(file);
@@ -791,18 +811,23 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
 
     while (_chapter < _images!.length) {
       var images = _images![_images!.keys.elementAt(_chapter)]!;
-      var saveTo = _currentSaveDirectory();
-      if (!saveTo.existsSync()) {
-        saveTo.createSync(recursive: true);
+      var saveTo = await openDirectoryAsync(_currentSaveDirectoryPath());
+      if (!await saveTo.exists()) {
+        await saveTo.create(recursive: true);
       }
       var downloadedPages = scanned[_images!.keys.elementAt(_chapter)]!;
       tasks.clear();
+      var skippedExisting = false;
       while (_index < images.length) {
         if (downloadedPages.contains(_index)) {
           _index++;
+          skippedExisting = true;
+          continue;
+        }
+        if (skippedExisting) {
+          skippedExisting = false;
           _message = _formatDownloadProgressMessage();
           LocalManager().scheduleCurrentDownloadingTasksSave();
-          continue;
         }
         _scheduleTasks(downloadedPages, saveTo);
         var task = tasks[_index]!;
@@ -826,6 +851,10 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         downloadedPages.add(task.index);
         _message = _formatDownloadProgressMessage();
         _updateBackgroundTask();
+        LocalManager().scheduleCurrentDownloadingTasksSave();
+      }
+      if (skippedExisting) {
+        _message = _formatDownloadProgressMessage();
         LocalManager().scheduleCurrentDownloadingTasksSave();
       }
       _index = 0;
@@ -1060,10 +1089,34 @@ class _ImageDownloadWrapper {
         lastBytes = p.currentBytes;
         if (p.imageBytes != null) {
           var fileType = detectFileType(p.imageBytes!);
-          var file = saveTo.joinFile("$index${fileType.ext}");
-          var pendingWrite = task
-              ._recordNewFile(file)
-              .then((_) => writeDownloadedPage(file, index, p.imageBytes!));
+          final name = '$index${fileType.ext}';
+          final bytes = p.imageBytes!;
+          final parent = saveTo;
+          final known = task._existingSafPages[parent.path];
+          final checkMarker =
+              task._failedPageIndexes[parent.path]?.contains(index) ?? true;
+          Future<void> writePage() async {
+            if (fileType.ext.length > 1 &&
+                parent is AndroidDirectory &&
+                task._createdDownloadDirectory &&
+                !checkMarker &&
+                known != null &&
+                !known.contains(name)) {
+              await parent.writeNewPage(name, bytes);
+              known.add(name);
+              return;
+            }
+            final file = await openFileAsync(FilePath.join(parent.path, name));
+            await task._recordNewFile(file);
+            await writeDownloadedPage(
+              file,
+              index,
+              bytes,
+              checkMarker: checkMarker,
+            );
+          }
+
+          final pendingWrite = writePage();
           _pendingWrite = pendingWrite;
           try {
             await pendingWrite;

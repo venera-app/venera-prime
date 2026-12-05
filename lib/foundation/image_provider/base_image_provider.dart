@@ -15,25 +15,22 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
 
   static const int maxImagePixel = 2560 * 1440;
 
-  static TargetImageSize _getTargetSize(int width, int height) {
-    // ignore invalid size
-    if (width <= 0 || height <= 0) {
-      return TargetImageSize(width: width, height: height);
+  @visibleForTesting
+  static TargetImageSize targetSize(
+    int width,
+    int height, {
+    required bool resize,
+  }) {
+    if (width <= 0 || height <= 0) return TargetImageSize();
+    // Avoid oversized GPU textures even when full-resolution pages are enabled.
+    var ratio = min(1.0, 8192 / max(width, height));
+    if (resize && width / height >= 0.5 && width / height <= 2) {
+      ratio = min(ratio, sqrt(maxImagePixel / (width * height)));
     }
-    // ignore too wide or too tall image
-    final imageRatio = width / height;
-    if (imageRatio > 2 || imageRatio < 0.5) {
-      return TargetImageSize(width: width, height: height);
-    }
-    // resize if too large
-    if (width * height > maxImagePixel) {
-      final ratio = sqrt(maxImagePixel / (width * height));
-      return TargetImageSize(
-        width: (width * ratio).round(),
-        height: (height * ratio).round(),
-      );
-    }
-    return TargetImageSize(width: width, height: height);
+    return TargetImageSize(
+      width: max(1, (width * ratio).round()),
+      height: max(1, (height * ratio).round()),
+    );
   }
 
   @override
@@ -110,7 +107,12 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
         return await decodeImageBytes(
           data,
           decode: decode,
-          getTargetSize: enableResize ? _getTargetSize : null,
+          getTargetSize:
+              (enableResize || limitTextureSize) &&
+                  decode ==
+                      PaintingBinding.instance.instantiateImageCodecWithSize
+              ? (w, h) => targetSize(w, h, resize: enableResize)
+              : null,
         );
       } catch (e) {
         await CacheManager().delete(diskCacheKey);
@@ -163,6 +165,7 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
   }
 
   bool get enableResize => false;
+  bool get limitTextureSize => false;
 }
 
 typedef FileDecoderCallback = Future<ui.Codec> Function(Uint8List);

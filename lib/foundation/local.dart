@@ -260,7 +260,11 @@ class LocalManager with ChangeNotifier {
   }
 
   // return error message if failed
-  Future<String?> setNewPath(String newPath) async {
+  Future<String?> setNewPath(
+    String newPath, {
+    CopyProgressCallback? onProgress,
+    bool Function()? isCancelled,
+  }) async {
     if (_changingPath) {
       return "Storage path change already in progress";
     }
@@ -286,8 +290,27 @@ class LocalManager with ChangeNotifier {
     _changingPath = true;
     try {
       final oldDirectory = directory;
-      await copyDirectoryIsolate(oldDirectory, newDir);
-      if (App.isAndroid) await newDir.joinFile('.nomedia').create();
+      try {
+        await copyDirectoryIsolate(
+          oldDirectory,
+          newDir,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+        );
+      } on CopyCancelledException {
+        try {
+          await newDir.deleteContents(recursive: true);
+        } catch (_) {}
+        return 'Migration cancelled'.tl;
+      } catch (e) {
+        try {
+          await newDir.deleteContents(recursive: true);
+        } catch (_) {}
+        rethrow;
+      }
+      if (App.isAndroid && !await newDir.joinFile('.nomedia').exists()) {
+        await newDir.joinFile('.nomedia').create();
+      }
       await atomicWriteString(
         File(FilePath.join(App.dataPath, 'local_path')),
         newPath,
@@ -624,7 +647,10 @@ class LocalManager with ChangeNotifier {
     final marker = dir.joinFile('.venera_download.json');
     if (!await marker.exists()) return false;
     return !_inLibrary(dir.path) &&
-        !downloadingTasks.any((task) => task.path == dir.path);
+        !downloadingTasks.any(
+          (task) =>
+              task.path != null && path_utils.equals(task.path!, dir.path),
+        );
   }
 
   Future<List<Directory>> abandonedDownloads() async {

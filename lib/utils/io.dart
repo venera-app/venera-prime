@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_saf/flutter_saf.dart';
@@ -212,12 +213,89 @@ Future<void> copyDirectory(Directory source, Directory destination) async {
   }
 }
 
+typedef CopyProgressCallback = void Function(
+  int completedFiles,
+  int totalFiles,
+  int completedBytes,
+  int totalBytes,
+);
+
+class CopyCancelledException implements Exception {
+  const CopyCancelledException();
+
+  @override
+  String toString() => 'Copy cancelled';
+}
+
+const _safMetadataChannel = MethodChannel('flutter_saf/metadata');
+
+@visibleForTesting
+Future<void> copyDirectoryToSafNative(
+  String srcPath,
+  String dstPath, {
+  CopyProgressCallback? onProgress,
+  bool Function()? isCancelled,
+}) async {
+  final opId = await _safMetadataChannel.invokeMethod<String>('startCopyToSaf', {
+    'src': srcPath,
+    'dst': dstPath,
+    'concurrency': 6,
+  });
+  if (opId == null) {
+    throw StateError('Failed to start SAF directory copy');
+  }
+  var cancelSent = false;
+  while (true) {
+    if (!cancelSent && (isCancelled?.call() ?? false)) {
+      cancelSent = true;
+      await _safMetadataChannel.invokeMethod<void>('cancelCopy', opId);
+    }
+    final status = await _safMetadataChannel.invokeMapMethod<String, dynamic>(
+      'copyStatus',
+      opId,
+    );
+    if (status == null) {
+      throw StateError('Missing SAF copy status');
+    }
+    final scanning = status['scanning'] == true;
+    final totalFiles = (status['totalFiles'] as num?)?.toInt() ?? 0;
+    final totalBytes = (status['totalBytes'] as num?)?.toInt() ?? 0;
+    final completedFiles = (status['completedFiles'] as num?)?.toInt() ?? 0;
+    final completedBytes = (status['completedBytes'] as num?)?.toInt() ?? 0;
+    if (!scanning) {
+      onProgress?.call(completedFiles, totalFiles, completedBytes, totalBytes);
+    }
+    if (status['done'] == true) {
+      final error = status['error'] as String?;
+      if (error != null && error.isNotEmpty) {
+        throw FileSystemException(error, dstPath);
+      }
+      if (status['cancelled'] == true) {
+        throw const CopyCancelledException();
+      }
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+  }
+}
+
 /// Copy the **contents** of the source directory to the destination directory.
 /// This function is executed in an isolate to prevent the UI from freezing.
 Future<void> copyDirectoryIsolate(
   Directory source,
-  Directory destination,
-) async {
+  Directory destination, {
+  CopyProgressCallback? onProgress,
+  bool Function()? isCancelled,
+}) async {
+  if (App.isAndroid && destination.path.startsWith('android://')) {
+    await copyDirectoryToSafNative(
+      source.path,
+      destination.path,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+    return;
+  }
   await Isolate.run(() => overrideIO(() => copyDirectory(source, destination)));
 }
 
@@ -457,6 +535,31 @@ final class _IOOverrides extends IOOverrides {
       return super.createFile(path);
     }
   }
+}
+
+bool get _usesAppSafOverrides => IOOverrides.current is _IOOverrides;
+
+/// Resolve a [File] without synchronous SAF queries when app IO overrides
+/// handle `android://` paths.
+Future<File> openFileAsync(String path) async {
+  if (path.startsWith('file://')) {
+    path = path.substring(7);
+  }
+  if (App.isAndroid && path.startsWith('android://') && _usesAppSafOverrides) {
+    final file = await AndroidFile.fromPath(path);
+    if (file != null) return file;
+  }
+  return File(path);
+}
+
+/// Resolve a [Directory] without synchronous SAF queries when app IO overrides
+/// handle `android://` paths.
+Future<Directory> openDirectoryAsync(String path) async {
+  if (App.isAndroid && path.startsWith('android://') && _usesAppSafOverrides) {
+    final dir = await AndroidDirectory.fromPath(path);
+    if (dir != null) return dir;
+  }
+  return Directory(path);
 }
 
 T overrideIO<T>(T Function() f) {

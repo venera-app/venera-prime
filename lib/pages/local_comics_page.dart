@@ -442,7 +442,34 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
       buildMultiSelectMenu(),
     ];
 
+    final columns =
+        int.tryParse(
+          '${appdata.implicitData['localCategoryColumns']}',
+        )?.clamp(-1, 4) ??
+        0;
     List<Widget> normalActions = [
+      PopupMenuButton<int>(
+        icon: const Icon(Icons.grid_view),
+        tooltip: 'Category layout'.tl,
+        initialValue: columns,
+        itemBuilder: (context) => [
+          for (final i in [0, 1, 2, 3, 4, -1])
+            PopupMenuItem(
+              value: i,
+              child: Text(
+                i == 0
+                    ? 'Auto wrap'.tl
+                    : i == -1
+                    ? 'Horizontal scrolling'.tl
+                    : '@c columns'.tlParams({'c': '$i'}),
+              ),
+            ),
+        ],
+        onSelected: (value) {
+          setState(() => appdata.implicitData['localCategoryColumns'] = value);
+          appdata.writeImplicitData();
+        },
+      ),
       MenuButton(
         entries: [
           MenuEntry(
@@ -577,13 +604,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
               actions: multiSelectMode ? selectActions : null,
             ),
           SliverToBoxAdapter(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: Row(
-                  spacing: 8,
-                  children: [
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final chips = <Widget>[
                     ChoiceChip(
                       label: Text('All'.tl),
                       selected: folder == null && !uncategorized,
@@ -604,7 +629,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                     ),
                     for (final f in LocalManager().library.folders)
                       ChoiceChip(
-                        label: Text(f.name),
+                        label: Text(
+                          f.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         selected: folder == f.id,
                         onSelected: (_) {
                           folder = f.id;
@@ -612,8 +641,30 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                           update();
                         },
                       ),
-                  ],
-                ),
+                  ];
+                  if (columns == -1) {
+                    return SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(spacing: 8, children: chips),
+                    );
+                  }
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final chip in chips)
+                        if (columns == 0)
+                          chip
+                        else
+                          SizedBox(
+                            width:
+                                (constraints.maxWidth - (columns - 1) * 8) /
+                                columns,
+                            child: chip,
+                          ),
+                    ],
+                  );
+                },
               ),
             ),
           ),

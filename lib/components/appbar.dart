@@ -130,6 +130,7 @@ class SliverAppbar extends StatelessWidget {
     this.leading,
     this.actions,
     this.radius = 0,
+    this.toolbarHeight = _kAppBarHeight,
     this.style = AppbarStyle.blur,
   });
 
@@ -140,6 +141,7 @@ class SliverAppbar extends StatelessWidget {
   final List<Widget>? actions;
 
   final double radius;
+  final double toolbarHeight;
 
   final AppbarStyle style;
 
@@ -153,6 +155,7 @@ class SliverAppbar extends StatelessWidget {
         actions: actions,
         topPadding: MediaQuery.of(context).padding.top,
         radius: radius,
+        toolbarHeight: toolbarHeight,
         style: style,
       ),
     );
@@ -171,6 +174,7 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
   final double topPadding;
 
   final double radius;
+  final double toolbarHeight;
 
   final AppbarStyle style;
 
@@ -179,6 +183,7 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
     required this.title,
     this.actions,
     required this.topPadding,
+    required this.toolbarHeight,
     this.radius = 0,
     this.style = AppbarStyle.blur,
   });
@@ -241,10 +246,10 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
   }
 
   @override
-  double get maxExtent => _kAppBarHeight + topPadding;
+  double get maxExtent => toolbarHeight + topPadding;
 
   @override
-  double get minExtent => _kAppBarHeight + topPadding;
+  double get minExtent => toolbarHeight + topPadding;
 
   @override
   bool shouldRebuild(SliverPersistentHeaderDelegate oldDelegate) {
@@ -253,7 +258,7 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
         title != oldDelegate.title ||
         actions != oldDelegate.actions ||
         topPadding != oldDelegate.topPadding ||
-        radius != oldDelegate.radius ||
+        toolbarHeight != oldDelegate.toolbarHeight || radius != oldDelegate.radius ||
         style != oldDelegate.style;
   }
 }

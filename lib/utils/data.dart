@@ -18,6 +18,7 @@ import 'package:venera/utils/restore_files.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:zip_flutter/zip_flutter.dart';
 
+import 'download_backup.dart';
 import 'io.dart';
 
 String _safeImportedTable(String name) {
@@ -29,7 +30,10 @@ String _safeImportedTable(String name) {
   return '"${name.replaceAll('"', '""')}"';
 }
 
-Future<File> exportAppData([bool sync = true]) async {
+Future<File> exportAppData([
+  bool sync = true,
+  bool includeDownloads = false,
+]) async {
   // Manual backups include migration settings; sync keeps device-local fields.
   await appdata.saveData(false);
   var time = DateTime.now().microsecondsSinceEpoch;
@@ -39,6 +43,7 @@ Future<File> exportAppData([bool sync = true]) async {
   if (await cacheFile.exists()) {
     await cacheFile.delete();
   }
+  final downloads = !sync && includeDownloads ? downloadBackupEntries() : null;
   try {
     await Isolate.run(() {
       var zipFile = ZipFile.open(cacheFilePath);
@@ -140,6 +145,9 @@ Future<File> exportAppData([bool sync = true]) async {
             }
           }
         }
+        if (downloads != null) {
+          overrideIO(() => writeDownloadBackup(zipFile, downloads));
+        }
         zipFile.addFileFromBytes(
           'manifest.json',
           utf8.encode(jsonEncode({'format': 1, 'files': manifestFiles})),
@@ -148,6 +156,7 @@ Future<File> exportAppData([bool sync = true]) async {
         zipFile.close();
       }
     });
+    if (downloads != null) await ArchiveSecurity.checkBackupZip(cacheFile);
   } catch (_) {
     await cacheFile.deleteIgnoreError();
     rethrow;
@@ -164,7 +173,7 @@ Future<List<String>> importAppData(File file, {bool sync = false}) async {
   var cacheDir = Directory(cacheDirPath);
   await cacheDir.create(recursive: true);
   try {
-    await ArchiveSecurity.extract(file, cacheDir);
+    await ArchiveSecurity.extract(file, cacheDir, manualBackup: !sync);
     _validateBackupManifest(cacheDir);
     final skippedSources = await _validateBackupSources(cacheDir);
     var historyFile = cacheDir.joinFile("history.db");
@@ -195,7 +204,7 @@ Future<List<String>> importAppData(File file, {bool sync = false}) async {
     }
     // DataSync checks remote snapshot identity. Independent devices can have
     // equal counters with different contents, so the counter is not a gate.
-    await _commitBackup(
+    Future<void> commitSettings() => _commitBackup(
       cacheDir,
       historyFile,
       localFavoriteFile,
@@ -205,6 +214,11 @@ Future<List<String>> importAppData(File file, {bool sync = false}) async {
       restoreWebdav: !sync,
       skippedSources: skippedSources,
     );
+    if (sync) {
+      await commitSettings();
+    } else {
+      await restoreDownloadBackup(cacheDir, commitSettings);
+    }
     for (final name in skippedSources) {
       Log.warning('Import Data', 'Skipped empty source script: $name');
     }

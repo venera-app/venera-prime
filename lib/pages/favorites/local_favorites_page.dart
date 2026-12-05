@@ -300,11 +300,16 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
             style: context.width < changePoint
                 ? AppbarStyle.shadow
                 : AppbarStyle.blur,
+            toolbarHeight: (MediaQuery.textScalerOf(context).scale(20) * 3)
+                .clamp(56.0, double.infinity),
             leading: favPage.buildLeading(context),
             title: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: favPage.folderTitleTapAction(context),
-              child: Text(title),
+              child: Tooltip(
+                message: title,
+                child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+              ),
             ),
             actions: [
               if (networkSource != null && !isAllFolder)
@@ -428,6 +433,8 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
                         showInputDialog(
                           context: App.rootContext,
                           title: "Rename".tl,
+                          initialValue: widget.folder,
+                          selectInitialValue: true,
                           hintText: "New Name".tl,
                           onConfirm: (value) {
                             var err = validateFolderName(value.toString());

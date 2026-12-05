@@ -19,6 +19,16 @@ import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import io.flutter.plugin.common.PluginRegistry
 import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 
 /** FlutterSafPlugin */
@@ -30,6 +40,7 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
   private lateinit var channel : MethodChannel
   private lateinit var metadataChannel: MethodChannel
   private lateinit var fileMgr : SAFPathWrapper
+  private val pageWriters = Executors.newFixedThreadPool(4)
   private lateinit var result: Result
   private lateinit var myActivity: Activity
 
@@ -44,12 +55,37 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
     metadataChannel = MethodChannel(messenger, "flutter_saf/metadata",
       io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
     metadataChannel.setMethodCallHandler { call, reply ->
-      if (call.method != "fileSizes") {
-        reply.notImplemented()
-      } else try {
-        reply.success(fileMgr.fileSizes(call.arguments as String))
-      } catch (e: Exception) {
-        reply.error("list_failed", e.message, null)
+      when (call.method) {
+        "writeNewPage" -> pageWriters.execute {
+          try {
+            fileMgr.writeNewPage(call.argument<Int>("parent")!!, call.argument<String>("name")!!, call.argument<ByteArray>("bytes")!!)
+            reply.success(null)
+          } catch (e: Exception) { reply.error("page_write_failed", e.message, null) }
+        }
+        "fileSizes" -> try {
+          reply.success(fileMgr.fileSizes(call.arguments as String))
+        } catch (e: Exception) {
+          reply.error("list_failed", e.message, null)
+        }
+        "startCopyToSaf" -> try {
+          val args = call.arguments as Map<*, *>
+          val src = args["src"] as String
+          val dst = args["dst"] as String
+          val concurrency = (args["concurrency"] as? Number)?.toInt() ?: 6
+          reply.success(fileMgr.startCopyToSaf(src, dst, concurrency))
+        } catch (e: Exception) {
+          reply.error("copy_start_failed", e.message, null)
+        }
+        "copyStatus" -> try {
+          reply.success(fileMgr.copyStatus(call.arguments as String))
+        } catch (e: Exception) {
+          reply.error("copy_status_failed", e.message, null)
+        }
+        "cancelCopy" -> {
+          fileMgr.cancelCopy(call.arguments as String)
+          reply.success(null)
+        }
+        else -> reply.notImplemented()
       }
     }
   }
@@ -73,6 +109,7 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
 
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     metadataChannel.setMethodCallHandler(null)
+    pageWriters.shutdown()
     fileMgr.shutdown()
     channel.setMethodCallHandler(null)
   }
@@ -105,10 +142,31 @@ class RefCountUri(val uri: Uri) {
 
 class SAFPathWrapper(private val myContext: Context) {
   val mediaTypePrefix: String = "android://"
-  private val _roots: java.util.concurrent.ConcurrentHashMap<String, Uri> = java.util.concurrent.ConcurrentHashMap()
+  private val _roots: ConcurrentHashMap<String, Uri> = ConcurrentHashMap()
   private val _uriHandles: HashMap<Uri, Int> = HashMap()
   private var nextHandle = 0
   private val _handles: HashMap<Int, RefCountUri> = HashMap()
+  private val _copyJobs = ConcurrentHashMap<String, CopyJob>()
+  private val _copySeq = AtomicInteger(0)
+
+  private data class CopyJob(
+    val totalFiles: AtomicInteger = AtomicInteger(0),
+    val totalBytes: AtomicLong = AtomicLong(0),
+    val completedFiles: AtomicInteger = AtomicInteger(0),
+    val completedBytes: AtomicLong = AtomicLong(0),
+    val scanning: AtomicBoolean = AtomicBoolean(true),
+    val done: AtomicBoolean = AtomicBoolean(false),
+    val cancelled: AtomicBoolean = AtomicBoolean(false),
+    val error: AtomicReference<String?> = AtomicReference(null)
+  )
+
+  private data class CopyItem(
+    val localFile: File?,
+    val srcUri: Uri?,
+    val parentRel: String,
+    val expectedSize: Long?,
+    val name: String
+  )
 
   private fun getRootUri(rootId: String): Uri? {
     return _roots.getOrDefault(rootId, null)
@@ -176,6 +234,209 @@ class SAFPathWrapper(private val myContext: Context) {
       }
     }
     return sizes
+  }
+
+  fun writeNewPage(parent: Int, name: String, bytes: ByteArray) {
+    require(Regex("[0-9]+\\.[A-Za-z0-9]+").matches(name))
+    val dir = getDocumentUri(parent) ?: throw IOException("Chapter directory is unavailable")
+    val resolver = myContext.contentResolver
+    val doc = createFile(dir, name) ?: throw IOException("Failed to create $name")
+    try {
+      val createdName = resolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+      }
+      if (createdName != name) throw IOException("Provider changed page name: $name")
+      val output = resolver.openOutputStream(doc, "w") ?: throw IOException("Cannot open $name")
+      output.use { it.write(bytes) }
+    } catch (e: Throwable) {
+      try { DocumentsContract.deleteDocument(resolver, doc) } catch (_: Exception) {}
+      throw e
+    }
+  }
+
+  fun startCopyToSaf(srcPath: String, dstSafPath: String, concurrency: Int): String {
+    require(dstSafPath.startsWith(mediaTypePrefix))
+    val dstRoot = resolve(dstSafPath.removePrefix(mediaTypePrefix))
+      ?: throw IOException("Destination SAF path not found: $dstSafPath")
+    val opId = _copySeq.incrementAndGet().toString()
+    val job = CopyJob()
+    _copyJobs[opId] = job
+    val workers = concurrency.coerceIn(1, 8)
+    Thread({
+      try {
+        val resolver = myContext.contentResolver
+        val dirsToCreate = ArrayList<kotlin.Pair<String, String>>()
+        val filesToCopy = ArrayList<CopyItem>()
+        if (srcPath.startsWith(mediaTypePrefix)) {
+          val srcRoot = resolve(srcPath.removePrefix(mediaTypePrefix))
+            ?: throw IOException("Source SAF path not found: $srcPath")
+          val queue = ArrayDeque<kotlin.Pair<Uri, String>>()
+          queue.addLast(srcRoot to "")
+          while (queue.isNotEmpty() && !job.cancelled.get()) {
+            val (dirUri, rel) = queue.removeFirst()
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+              dirUri, DocumentsContract.getDocumentId(dirUri))
+            val cursor = resolver.query(children, arrayOf(
+              DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+              DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+              DocumentsContract.Document.COLUMN_MIME_TYPE,
+              DocumentsContract.Document.COLUMN_SIZE
+            ), null, null, null) ?: throw IOException("Provider did not return children")
+            cursor.use { c ->
+              while (c.moveToNext() && !job.cancelled.get()) {
+                val docId = c.getString(0) ?: throw IOException("Missing document ID during migration")
+                val name = c.getString(1) ?: throw IOException("Missing document name during migration")
+                val mime = c.getString(2)
+                val size = if (c.isNull(3)) 0L else c.getLong(3)
+                val childUri = DocumentsContract.buildDocumentUriUsingTree(dirUri, docId)
+                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                  dirsToCreate.add(rel to name)
+                  val nextRel = if (rel.isEmpty()) name else "$rel/$name"
+                  queue.addLast(childUri to nextRel)
+                } else {
+                  filesToCopy.add(CopyItem(null, childUri, rel, if (c.isNull(3)) null else size, name))
+                  job.totalFiles.incrementAndGet()
+                  job.totalBytes.addAndGet(size)
+                }
+              }
+            }
+          }
+        } else {
+          val srcRoot = File(srcPath)
+          if (!srcRoot.exists() || !srcRoot.isDirectory) {
+            throw IOException("Source directory does not exist: $srcPath")
+          }
+          val queue = ArrayDeque<kotlin.Pair<File, String>>()
+          queue.addLast(srcRoot to "")
+          while (queue.isNotEmpty() && !job.cancelled.get()) {
+            val (dir, rel) = queue.removeFirst()
+            val children = dir.listFiles() ?: throw IOException("Failed to list ${dir.path}")
+            for (f in children) {
+              if (job.cancelled.get()) break
+              if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                java.nio.file.Files.isSymbolicLink(f.toPath())) {
+                throw IOException("Refusing to copy a symbolic link")
+              }
+              if (f.isDirectory) {
+                dirsToCreate.add(rel to f.name)
+                val nextRel = if (rel.isEmpty()) f.name else "$rel/${f.name}"
+                queue.addLast(f to nextRel)
+              } else if (f.isFile) {
+                filesToCopy.add(CopyItem(f, null, rel, f.length(), f.name))
+                job.totalFiles.incrementAndGet()
+                job.totalBytes.addAndGet(f.length())
+              }
+            }
+          }
+        }
+        job.scanning.set(false)
+        if (job.cancelled.get()) return@Thread
+
+        val dirUris = HashMap<String, Uri>()
+        dirUris[""] = dstRoot
+        for ((parentRel, name) in dirsToCreate) {
+          if (job.cancelled.get()) return@Thread
+          val parentUri = dirUris[parentRel]!!
+          val created = createDir(parentUri, name)
+            ?: throw IOException("Failed to create directory: $name")
+          val childRel = if (parentRel.isEmpty()) name else "$parentRel/$name"
+          dirUris[childRel] = created
+        }
+        if (filesToCopy.isEmpty()) return@Thread
+
+        val actualWorkers = minOf(workers, filesToCopy.size)
+        val pool = Executors.newFixedThreadPool(actualWorkers)
+        val workQueue = ConcurrentLinkedQueue(filesToCopy)
+        val latch = CountDownLatch(actualWorkers)
+        for (w in 0 until actualWorkers) {
+          pool.execute {
+            val buffer = ByteArray(256 * 1024)
+            try {
+              while (!job.cancelled.get() && job.error.get() == null) {
+                val item = workQueue.poll() ?: break
+                val parentUri = dirUris[item.parentRel]!!
+                val dstDoc = createFile(parentUri, item.name, "application/octet-stream")
+                  ?: throw IOException("Failed to create file: ${item.name}")
+                try {
+                  val input = if (item.localFile != null) {
+                    FileInputStream(item.localFile)
+                  } else {
+                    resolver.openInputStream(item.srcUri!!)
+                      ?: throw IOException("Failed to open source: ${item.name}")
+                  }
+                  input.use { ins ->
+                    val out = try {
+                      resolver.openOutputStream(dstDoc, "wt")
+                    } catch (_: UnsupportedOperationException) {
+                      null
+                    } ?: resolver.openOutputStream(dstDoc)
+                      ?: throw IOException("Failed to open destination: ${item.name}")
+                    out.use { outs ->
+                      var copied = 0L
+                      while (true) {
+                        if (job.cancelled.get()) {
+                          throw java.util.concurrent.CancellationException("Copy cancelled")
+                        }
+                        val n = ins.read(buffer)
+                        if (n <= 0) break
+                        outs.write(buffer, 0, n)
+                        copied += n
+                        job.completedBytes.addAndGet(n.toLong())
+                      }
+                      if (item.expectedSize != null && copied != item.expectedSize) throw IOException("Incomplete source: ${item.name}")
+                      outs.flush()
+                    }
+                  }
+                  job.completedFiles.incrementAndGet()
+                } catch (e: Throwable) {
+                  try { DocumentsContract.deleteDocument(resolver, dstDoc) } catch (_: Exception) {}
+                  throw e
+                }
+              }
+            } catch (e: Throwable) {
+              if (e !is java.util.concurrent.CancellationException) {
+                job.error.compareAndSet(null, e.message ?: e.toString())
+                job.cancelled.set(true)
+              }
+            } finally {
+              latch.countDown()
+            }
+          }
+        }
+        latch.await()
+        pool.shutdown()
+      } catch (e: Throwable) {
+        job.scanning.set(false)
+        job.error.compareAndSet(null, e.message ?: e.toString())
+      } finally {
+        job.scanning.set(false)
+        job.done.set(true)
+      }
+    }, "saf-copy-$opId").start()
+    return opId
+  }
+
+  fun copyStatus(opId: String): Map<String, Any?> {
+    val job = _copyJobs[opId] ?: throw IllegalArgumentException("Unknown copy job: $opId")
+    val isDone = job.done.get()
+    val result = mapOf(
+      "totalFiles" to job.totalFiles.get(),
+      "totalBytes" to job.totalBytes.get(),
+      "completedFiles" to job.completedFiles.get(),
+      "completedBytes" to job.completedBytes.get(),
+      "scanning" to job.scanning.get(),
+      "done" to isDone,
+      "cancelled" to job.cancelled.get(),
+      "error" to job.error.get()
+    )
+    if (isDone) {
+      _copyJobs.remove(opId)
+    }
+    return result
+  }
+
+  fun cancelCopy(opId: String) {
+    _copyJobs[opId]?.cancelled?.set(true)
   }
 
   @Keep
@@ -336,6 +597,8 @@ class SAFPathWrapper(private val myContext: Context) {
   }
 
   fun shutdown() {
+    _copyJobs.values.forEach { it.cancelled.set(true) }
+    _copyJobs.clear()
     _handles.clear()
     _uriHandles.clear()
     _roots.clear()
