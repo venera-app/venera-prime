@@ -1,5 +1,8 @@
 name: Dispatch release as bot
 on:
+  push:
+    branches: [master]
+    paths: [.github/workflows/dispatch-release.yml]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -20,6 +23,7 @@ permissions:
   contents: write
 jobs:
   Dispatch:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
