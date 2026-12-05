@@ -13,15 +13,15 @@
       "bundleIdentifier": "com.github.wgh136.venera.prime",
       "developerName": "Venera Prime contributors",
       "subtitle": "A comic reader that supports reading local and network comics",
-      "version": "2.8.3",
+      "version": "2.8.4",
       "versionDate": "2026-12-05",
-      "versionDescription": "Venera Prime 2.8.3\n\n库迁移测试包\n",
-      "downloadURL": "https://github.com/venera-app/venera-prime/releases/download/v2.8.3/venera-prime-ios-2.8.3%2B283.ipa",
+      "versionDescription": "Venera Prime 2.8.4\n\n本次更新\n\n- 本地收藏夹标题与重命名 #66（@suppermanzero）：简洁模式的漫画标题可显示两行。进入收藏夹后，顶栏也能显示两行，长按可查看完整名称。重命名时会选中原名，便于直接替换。\n- 备份下载漫画 #65（@suppermanzero）：在「设置 → 应用 → 导出应用数据」可选择仅导出账号与配置，或同时备份由应用管理的下载漫画。导入后可继续离线阅读，已有同一来源、同一编号的漫画会跳过。WebDAV 同步仍只传配置及用户数据。\n- 阅读时点击截停 #64（@suppermanzero）：惯性滑动中点一下只截停，停稳后再点中央才打开工具栏。请特别复查翻页模式和章节边缘。\n- Android 在线下载写盘 #63（@JieZhiF）：下载到系统文件选择器授权的目录（SAF）时，在新建漫画目录写入普通页面可复用章节目录句柄，并发保存，减少逐页查找文件。实际速度取决于设备与存储提供方。\n- Android 下载目录迁移 #62（@JieZhiF）：迁移到 SAF 目录时并发复制文件，可查看进度、切到后台或取消。复制成功后才切换目录。感谢 @JieZhiF 提供实现。\n- Windows 下载目录保护 #61（@libai4hao）：恢复下载队列后，即使任务路径和目录列表使用不同的分隔符，「清理已放弃的下载」也会保留任务正在使用的目录。\n- 本地分类布局 #52（@suppermanzero）：「本地」页顶部的分类默认自动换行。通过布局按钮可选一至四列或单行横滑，下次打开会沿用所选布局。\n- 禁漫源偶发黑图 #49（@sakana155）：针对 Android 在线阅读超长图片，增加了解码尺寸限制并保留宽高比。尚未复现报告中的偶发黑图，请用之前出现问题的漫画和页码复查。\n\n验证范围\n\n本地针对性回归覆盖下载备份的恢复、重复导入和失败回滚，下载目录保护、图片刷新以及瀑布流截停。SAF 真机吞吐、Windows 原机复现、禁漫源真实黑图和 Android 真机覆盖升级仍待验证。\n\n请更新后验证并反馈\n\n请相关 issue 的提出者安装 2.8.4，按原步骤复查。若已解决，请在原 issue 确认并关闭。若仍能复现，请附版本、设备与系统、漫画源、步骤，以及必要的日志或录屏；已关闭的问题也可留言或重新打开。请遮盖账号、密码、令牌和 WebDAV 私有地址。关联 issue 不会自动关闭，测试覆盖范围见上文。\n",
+      "downloadURL": "https://github.com/venera-app/venera-prime/releases/download/v2.8.4/venera-prime-ios-2.8.4%2B284.ipa",
       "localizedDescription": "A comic reader that supports reading local and network comics",
       "iconURL": "https://raw.githubusercontent.com/venera-app/venera-prime/master/assets/app_icon.png",
       "tintColor": "#0784FC",
       "category": "utilities",
-      "size": 16739226,
+      "size": 16744578,
       "appPermissions": {
         "entitlements": [
           "application-identifier",
@@ -39,6 +39,15 @@
         }
       },
       "versions": [
+        {
+          "version": "2.8.4",
+          "buildVersion": "284",
+          "date": "2026-12-05",
+          "localizedDescription": "Venera Prime 2.8.4\n\n本次更新\n\n- 本地收藏夹标题与重命名 #66（@suppermanzero）：简洁模式的漫画标题可显示两行。进入收藏夹后，顶栏也能显示两行，长按可查看完整名称。重命名时会选中原名，便于直接替换。\n- 备份下载漫画 #65（@suppermanzero）：在「设置 → 应用 → 导出应用数据」可选择仅导出账号与配置，或同时备份由应用管理的下载漫画。导入后可继续离线阅读，已有同一来源、同一编号的漫画会跳过。WebDAV 同步仍只传配置及用户数据。\n- 阅读时点击截停 #64（@suppermanzero）：惯性滑动中点一下只截停，停稳后再点中央才打开工具栏。请特别复查翻页模式和章节边缘。\n- Android 在线下载写盘 #63（@JieZhiF）：下载到系统文件选择器授权的目录（SAF）时，在新建漫画目录写入普通页面可复用章节目录句柄，并发保存，减少逐页查找文件。实际速度取决于设备与存储提供方。\n- Android 下载目录迁移 #62（@JieZhiF）：迁移到 SAF 目录时并发复制文件，可查看进度、切到后台或取消。复制成功后才切换目录。感谢 @JieZhiF 提供实现。\n- Windows 下载目录保护 #61（@libai4hao）：恢复下载队列后，即使任务路径和目录列表使用不同的分隔符，「清理已放弃的下载」也会保留任务正在使用的目录。\n- 本地分类布局 #52（@suppermanzero）：「本地」页顶部的分类默认自动换行。通过布局按钮可选一至四列或单行横滑，下次打开会沿用所选布局。\n- 禁漫源偶发黑图 #49（@sakana155）：针对 Android 在线阅读超长图片，增加了解码尺寸限制并保留宽高比。尚未复现报告中的偶发黑图，请用之前出现问题的漫画和页码复查。\n\n验证范围\n\n本地针对性回归覆盖下载备份的恢复、重复导入和失败回滚，下载目录保护、图片刷新以及瀑布流截停。SAF 真机吞吐、Windows 原机复现、禁漫源真实黑图和 Android 真机覆盖升级仍待验证。\n\n请更新后验证并反馈\n\n请相关 issue 的提出者安装 2.8.4，按原步骤复查。若已解决，请在原 issue 确认并关闭。若仍能复现，请附版本、设备与系统、漫画源、步骤，以及必要的日志或录屏；已关闭的问题也可留言或重新打开。请遮盖账号、密码、令牌和 WebDAV 私有地址。关联 issue 不会自动关闭，测试覆盖范围见上文。\n",
+          "downloadURL": "https://github.com/venera-app/venera-prime/releases/download/v2.8.4/venera-prime-ios-2.8.4%2B284.ipa",
+          "size": 16744578,
+          "minOSVersion": "14.0"
+        },
         {
           "version": "2.8.3",
           "buildVersion": "283",
@@ -133,6 +142,16 @@
     }
   ],
   "news": [
+    {
+      "appID": "com.github.wgh136.venera.prime",
+      "caption": "A new Venera Prime version is available.",
+      "date": "2026-12-05T13:40:56Z",
+      "identifier": "release-v2.8.4",
+      "notify": true,
+      "tintColor": "#0784FC",
+      "title": "Venera Prime 2.8.4",
+      "url": "https://github.com/venera-app/venera-prime/releases/tag/v2.8.4"
+    },
     {
       "appID": "com.github.wgh136.venera.prime",
       "caption": "A new Venera Prime version is available.",
