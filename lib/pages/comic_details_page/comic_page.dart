@@ -883,52 +883,235 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
-class _SelectDownloadChapter extends StatefulWidget {
-  const _SelectDownloadChapter(this.eps, this.finishSelect, this.downloadedEps);
+class SelectDownloadChapter extends StatefulWidget {
+  const SelectDownloadChapter(
+    this.eps,
+    this.finishSelect,
+    this.downloadedEps, {
+    super.key,
+  });
 
   final List<String> eps;
   final void Function(List<int>) finishSelect;
   final List<int> downloadedEps;
 
   @override
-  State<_SelectDownloadChapter> createState() => _SelectDownloadChapterState();
+  State<SelectDownloadChapter> createState() => _SelectDownloadChapterState();
 }
 
-class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
-  List<int> selected = [];
+class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
+  final Set<int> _selected = {};
+  late final Set<int> _downloaded = widget.downloadedEps.toSet();
+  final Map<int, GlobalKey> _itemKeys = {};
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _listKey = GlobalKey();
+  int? _dragStartIndex;
+  int? _dragCurrentIndex;
+  bool _dragSelectValue = true;
+  Set<int> _dragBaselineSelected = {};
+  Offset? _lastDragGlobalPosition;
+  Timer? _autoScrollTimer;
+
+  @override
+  void dispose() {
+    _autoScrollTimer?.cancel();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  GlobalKey _keyFor(int index) => _itemKeys.putIfAbsent(index, GlobalKey.new);
+
+  int? _indexAtGlobalPosition(Offset globalPosition) {
+    for (final entry in _itemKeys.entries) {
+      final box = entry.value.currentContext?.findRenderObject();
+      if (box is RenderBox && box.hasSize && box.attached) {
+        final topLeft = box.localToGlobal(Offset.zero);
+        if (!topLeft.isFinite) continue;
+        if (globalPosition.dy >= topLeft.dy &&
+            globalPosition.dy <= topLeft.dy + box.size.height &&
+            globalPosition.dx >= topLeft.dx &&
+            globalPosition.dx <= topLeft.dx + box.size.width) {
+          return entry.key;
+        }
+      }
+    }
+    return null;
+  }
+
+  void _applyRange(int start, int end, bool select, Set<int> baseline) {
+    final lo = math.min(start, end);
+    final hi = math.max(start, end);
+    _selected
+      ..clear()
+      ..addAll(baseline);
+    for (var i = lo; i <= hi; i++) {
+      if (_downloaded.contains(i)) continue;
+      if (select) {
+        _selected.add(i);
+      } else {
+        _selected.remove(i);
+      }
+    }
+  }
+
+  double _edgeScrollDelta(Offset globalPosition) {
+    final box = _listKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize || !box.attached) return 0;
+    final localY = box.globalToLocal(globalPosition).dy;
+    const edgeZone = 56.0;
+    const minSpeed = 4.0;
+    const maxSpeed = 16.0;
+    if (localY < edgeZone) {
+      final factor = ((edgeZone - localY) / edgeZone).clamp(0.0, 1.0);
+      return -(minSpeed + (maxSpeed - minSpeed) * factor);
+    }
+    final bottomDist = box.size.height - localY;
+    if (bottomDist < edgeZone) {
+      final factor = ((edgeZone - bottomDist) / edgeZone).clamp(0.0, 1.0);
+      return minSpeed + (maxSpeed - minSpeed) * factor;
+    }
+    return 0;
+  }
+
+  void _updateAutoScroll(Offset globalPosition) {
+    _lastDragGlobalPosition = globalPosition;
+    final delta = _edgeScrollDelta(globalPosition);
+    if (delta == 0) {
+      _autoScrollTimer?.cancel();
+      _autoScrollTimer = null;
+      return;
+    }
+    _autoScrollTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final pos = _lastDragGlobalPosition;
+      final start = _dragStartIndex;
+      if (pos == null || start == null || !_scrollController.hasClients) {
+        _autoScrollTimer?.cancel();
+        _autoScrollTimer = null;
+        return;
+      }
+      final step = _edgeScrollDelta(pos);
+      if (step == 0) {
+        _autoScrollTimer?.cancel();
+        _autoScrollTimer = null;
+        return;
+      }
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      final nextOffset = (_scrollController.offset + step).clamp(0.0, maxExtent);
+      if (nextOffset == _scrollController.offset) return;
+      _scrollController.jumpTo(nextOffset);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _dragStartIndex == null) return;
+        final currentPos = _lastDragGlobalPosition;
+        if (currentPos == null) return;
+        final index = _indexAtGlobalPosition(currentPos);
+        if (index != null && index != _dragCurrentIndex) {
+          setState(() {
+            _dragCurrentIndex = index;
+            _applyRange(start, index, _dragSelectValue, _dragBaselineSelected);
+          });
+        }
+      });
+    });
+  }
+
+  void _onLongPressStart(LongPressStartDetails details) {
+    final index = _indexAtGlobalPosition(details.globalPosition);
+    if (index == null || _downloaded.contains(index)) {
+      _dragStartIndex = null;
+      return;
+    }
+    HapticFeedback.selectionClick();
+    _lastDragGlobalPosition = details.globalPosition;
+    setState(() {
+      _dragStartIndex = index;
+      _dragCurrentIndex = index;
+      _dragBaselineSelected = Set<int>.from(_selected);
+      _dragSelectValue = !_selected.contains(index);
+      _applyRange(index, index, _dragSelectValue, _dragBaselineSelected);
+    });
+  }
+
+  void _onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    final start = _dragStartIndex;
+    if (start == null) return;
+    _updateAutoScroll(details.globalPosition);
+    final index = _indexAtGlobalPosition(details.globalPosition);
+    if (index == null || index == _dragCurrentIndex) return;
+    setState(() {
+      _dragCurrentIndex = index;
+      _applyRange(start, index, _dragSelectValue, _dragBaselineSelected);
+    });
+  }
+
+  void _onLongPressEnd(LongPressEndDetails details) {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    _lastDragGlobalPosition = null;
+    if (_dragStartIndex == null) return;
+    setState(() {
+      _dragStartIndex = null;
+      _dragCurrentIndex = null;
+      _dragBaselineSelected = {};
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
+    final titleText = _selected.isEmpty
+        ? "Download".tl
+        : '${"Download".tl} (${_selected.length})';
     return Scaffold(
       appBar: Appbar(
-        title: Text("Download".tl),
+        title: Text(titleText),
         backgroundColor: context.colorScheme.surfaceContainerLow,
+        actions: [
+          if (_selected.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.clear_all),
+              tooltip: "Clear".tl,
+              onPressed: () {
+                setState(() {
+                  _selected.clear();
+                });
+              },
+            ),
+        ],
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              itemCount: widget.eps.length,
-              itemBuilder: (context, i) {
-                return CheckboxListTile(
-                  title: Text(widget.eps[i].displayText),
-                  value:
-                      selected.contains(i) || widget.downloadedEps.contains(i),
-                  onChanged: widget.downloadedEps.contains(i)
-                      ? null
-                      : (v) {
-                          setState(() {
-                            if (selected.contains(i)) {
-                              selected.remove(i);
-                            } else {
-                              selected.add(i);
-                            }
-                          });
-                        },
-                );
-              },
+            child: GestureDetector(
+              onLongPressStart: _onLongPressStart,
+              onLongPressMoveUpdate: _onLongPressMoveUpdate,
+              onLongPressEnd: _onLongPressEnd,
+              child: ListView.builder(
+                key: _listKey,
+                controller: _scrollController,
+                padding: EdgeInsets.zero,
+                itemCount: widget.eps.length,
+                itemBuilder: (context, i) {
+                  final isDownloaded = _downloaded.contains(i);
+                  return KeyedSubtree(
+                    key: _keyFor(i),
+                    child: CheckboxListTile(
+                      title: Text(widget.eps[i].displayText),
+                      value: _selected.contains(i) || isDownloaded,
+                      onChanged: isDownloaded
+                          ? null
+                          : (v) {
+                              setState(() {
+                                if (_selected.contains(i)) {
+                                  _selected.remove(i);
+                                } else {
+                                  _selected.add(i);
+                                }
+                              });
+                            },
+                    ),
+                  );
+                },
+              ),
             ),
           ),
           Container(
@@ -946,7 +1129,7 @@ class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
                     onPressed: () {
                       var res = <int>[];
                       for (int i = 0; i < widget.eps.length; i++) {
-                        if (!widget.downloadedEps.contains(i)) {
+                        if (!_downloaded.contains(i)) {
                           res.add(i);
                         }
                       }
@@ -959,10 +1142,11 @@ class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
                 const SizedBox(width: 16),
                 Expanded(
                   child: FilledButton(
-                    onPressed: selected.isEmpty
+                    onPressed: _selected.isEmpty
                         ? null
                         : () {
-                            widget.finishSelect(selected);
+                            final res = _selected.toList()..sort();
+                            widget.finishSelect(res);
                             context.pop();
                           },
                     child: Text("Download Selected".tl),
