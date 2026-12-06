@@ -290,23 +290,26 @@ class LocalManager with ChangeNotifier {
     _changingPath = true;
     try {
       final oldDirectory = directory;
-      try {
-        await copyDirectoryIsolate(
-          oldDirectory,
-          newDir,
-          onProgress: onProgress,
-          isCancelled: isCancelled,
-        );
-      } on CopyCancelledException {
+      final oldExists = await oldDirectory.exists();
+      if (oldExists) {
         try {
-          await newDir.deleteContents(recursive: true);
-        } catch (_) {}
-        return 'Migration cancelled'.tl;
-      } catch (e) {
-        try {
-          await newDir.deleteContents(recursive: true);
-        } catch (_) {}
-        rethrow;
+          await copyDirectoryIsolate(
+            oldDirectory,
+            newDir,
+            onProgress: onProgress,
+            isCancelled: isCancelled,
+          );
+        } on CopyCancelledException {
+          try {
+            await newDir.deleteContents(recursive: true);
+          } catch (_) {}
+          return 'Migration cancelled'.tl;
+        } catch (e) {
+          try {
+            await newDir.deleteContents(recursive: true);
+          } catch (_) {}
+          rethrow;
+        }
       }
       if (App.isAndroid && !await newDir.joinFile('.nomedia').exists()) {
         await newDir.joinFile('.nomedia').create();
@@ -319,14 +322,16 @@ class LocalManager with ChangeNotifier {
       notifyListeners();
       // The new location is committed. A locked old file on Windows must not
       // leave the running app pointing at a partially deleted old directory.
-      try {
-        await oldDirectory.deleteContents(recursive: true);
-      } catch (error, stack) {
-        Log.warning(
-          'IO',
-          'Storage moved; old directory cleanup failed: $error',
-        );
-        Log.error('IO', error, stack);
+      if (oldExists) {
+        try {
+          await oldDirectory.deleteContents(recursive: true);
+        } catch (error, stack) {
+          Log.warning(
+            'IO',
+            'Storage moved; old directory cleanup failed: $error',
+          );
+          Log.error('IO', error, stack);
+        }
       }
       return null;
     } catch (e, s) {
@@ -654,6 +659,9 @@ class LocalManager with ChangeNotifier {
   }
 
   Future<List<Directory>> abandonedDownloads() async {
+    if (!await directory.exists()) {
+      return const [];
+    }
     final result = <Directory>[];
     await for (final entity in directory.list(followLinks: false)) {
       if (entity is Directory && await _isAbandoned(entity)) result.add(entity);

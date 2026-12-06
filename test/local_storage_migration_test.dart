@@ -12,6 +12,8 @@ class _LockedFile implements File {
   @override
   String get path => actual.path;
   @override
+  Future<bool> exists() => actual.exists();
+  @override
   bool existsSync() => actual.existsSync();
   @override
   Future<File> delete({bool recursive = false}) async =>
@@ -29,6 +31,8 @@ class _LockedDirectory implements Directory {
   final Directory actual;
   @override
   String get path => actual.path;
+  @override
+  Future<bool> exists() => actual.exists();
   @override
   bool existsSync() => actual.existsSync();
   @override
@@ -50,6 +54,41 @@ final class _LockedOverrides extends IOOverrides {
   Directory createDirectory(String path) {
     final directory = super.createDirectory(path);
     return path == locked ? _LockedDirectory(directory) : directory;
+  }
+}
+
+class _MissingDirectory implements Directory {
+  _MissingDirectory(this.path);
+  @override
+  final String path;
+  @override
+  Future<bool> exists() async => false;
+  @override
+  bool existsSync() => false;
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => Stream.error(
+    FileSystemException('Cannot list missing SAF directory', path),
+  );
+  @override
+  List<FileSystemEntity> listSync({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => throw FileSystemException('Cannot list missing SAF directory', path);
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+final class _MissingOverrides extends IOOverrides {
+  _MissingOverrides(this.missingPath);
+  final String missingPath;
+  @override
+  Directory createDirectory(String path) {
+    return path == missingPath
+        ? _MissingDirectory(path)
+        : super.createDirectory(path);
   }
 }
 
@@ -186,4 +225,29 @@ void main() {
     );
     expect(cancelCalled, isTrue);
   });
+
+  test(
+    'setNewPath and abandonedDownloads handle missing storage directory',
+    () async {
+      final root = await Directory.systemTemp.createTemp('storage-missing-');
+      final old = Directory('${root.path}/old')..createSync();
+      final target = Directory('${root.path}/new')..createSync();
+      App.dataPath = root.path;
+      File('${root.path}/local_path').writeAsStringSync(old.path);
+      final manager = LocalManager();
+      manager.close();
+      try {
+        await manager.init();
+        await IOOverrides.runWithIOOverrides(() async {
+          expect(await manager.abandonedDownloads(), isEmpty);
+          expect(await manager.setNewPath(target.path), isNull);
+        }, _MissingOverrides(old.path));
+        expect(manager.path, target.path);
+        expect(File('${root.path}/local_path').readAsStringSync(), target.path);
+      } finally {
+        manager.close();
+        await root.delete(recursive: true);
+      }
+    },
+  );
 }
