@@ -164,12 +164,23 @@ class _AppSettingsState extends State<AppSettings> {
             final loading = showLoadingDialog(
               context,
               allowBackground: true,
+              withProgress: true,
               message: 'Refresh local library'.tl,
               onCancel: () => cancelled = true,
             );
             try {
               final result = await ImportComic.withLibraryLock(
-                () => LocalManager().refresh(isCanceled: () => cancelled),
+                () => LocalManager().refresh(
+                  isCanceled: () => cancelled,
+                  onProgress: (processed, total) {
+                    if (total > 0) {
+                      loading.setProgress(processed / total);
+                      loading.setMessage(
+                        '${"Refresh local library".tl} ($processed/$total)',
+                      );
+                    }
+                  },
+                ),
               );
               if (cancelled) return;
               final message = "Found @found comics, @missing missing".tlParams({

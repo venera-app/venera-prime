@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/local.dart';
+import 'package:venera/utils/io.dart';
 
 void main() {
   test('SAF managed paths reject traversal, siblings and the root itself', () {
@@ -174,4 +173,127 @@ void main() {
     manager.close();
     await directory.delete(recursive: true);
   });
+
+  test(
+    'refresh scans each comic and chapter directory once and reports progress',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'venera-refresh-single-pass-',
+      );
+      final localDirectory = Directory('${directory.path}/local')
+        ..createSync(recursive: true);
+      App.dataPath = directory.path;
+      File(
+        '${directory.path}/local_path',
+      ).writeAsStringSync(localDirectory.path);
+
+      final comicA = Directory('${localDirectory.path}/comic-a')..createSync();
+      File('${comicA.path}/cover.png').writeAsBytesSync([1]);
+      File('${comicA.path}/metadata.json').writeAsStringSync(
+        '{"title":"Comic A","author":"Author A","tags":["t1"]}',
+      );
+      final ch1 = Directory('${comicA.path}/ch1')..createSync();
+      File('${ch1.path}/10.jpg').writeAsBytesSync([1]);
+      File('${ch1.path}/2.jpg').writeAsBytesSync([1]);
+
+      final comicB = Directory('${localDirectory.path}/comic-b')..createSync();
+      final chB = Directory('${comicB.path}/ep1')..createSync();
+      File('${chB.path}/10.webp').writeAsBytesSync([1]);
+      File('${chB.path}/2.webp').writeAsBytesSync([1]);
+
+      final downloading = Directory('${localDirectory.path}/downloading')
+        ..createSync();
+      File('${downloading.path}/.venera_download.json').writeAsStringSync('{}');
+      File('${downloading.path}/1.jpg').writeAsBytesSync([1]);
+
+      final manager = LocalManager();
+      manager.close();
+      try {
+        await manager.init();
+        await manager.add(
+          LocalComic(
+            id: '99',
+            title: 'Missing Comic',
+            subtitle: '',
+            tags: const [],
+            directory: 'missing-dir',
+            chapters: null,
+            cover: '1.jpg',
+            comicType: ComicType.local,
+            downloadedChapters: const [],
+            createdAt: DateTime.utc(2026, 1, 1),
+          ),
+        );
+
+        final listCounts = <String, int>{};
+        final progressUpdates = <(int, int)>[];
+        final result = await IOOverrides.runWithIOOverrides(
+          () => manager.refresh(
+            onProgress: (done, total) => progressUpdates.add((done, total)),
+          ),
+          _CountingIOOverrides(listCounts),
+        );
+
+        expect(result.canceled, isFalse);
+        expect(result.discovered, 2);
+        expect(result.missing, 1);
+        expect(progressUpdates.first, (0, 3));
+        expect(progressUpdates.last, (3, 3));
+        expect(listCounts[comicA.path], 1);
+        expect(listCounts[ch1.path], 1);
+        expect(listCounts[comicB.path], 1);
+        expect(listCounts[chB.path], 1);
+
+        final foundA = manager.findByName('Comic A');
+        final foundB = manager.findByName('comic-b');
+        expect(foundA?.cover, 'cover.png');
+        expect(foundA?.subtitle, 'Author A');
+        expect(foundB?.cover, FilePath.join('ep1', '2.webp'));
+      } finally {
+        manager.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
+}
+
+class _CountingDirectory implements Directory {
+  _CountingDirectory(this.actual, this.counts);
+  final Directory actual;
+  final Map<String, int> counts;
+
+  @override
+  String get path => actual.path;
+
+  @override
+  Future<bool> exists() => actual.exists();
+
+  @override
+  bool existsSync() => actual.existsSync();
+
+  @override
+  Future<FileStat> stat() => actual.stat();
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) {
+    counts[path] = (counts[path] ?? 0) + 1;
+    return actual
+        .list(recursive: recursive, followLinks: followLinks)
+        .map((e) => e is Directory ? _CountingDirectory(e, counts) : e);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final class _CountingIOOverrides extends IOOverrides {
+  _CountingIOOverrides(this.counts);
+  final Map<String, int> counts;
+
+  @override
+  Directory createDirectory(String path) =>
+      _CountingDirectory(super.createDirectory(path), counts);
 }

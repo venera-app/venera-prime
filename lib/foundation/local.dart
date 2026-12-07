@@ -507,7 +507,7 @@ class LocalManager with ChangeNotifier {
     return (int.parse((res.first[0])) + 1).toString();
   }
 
-  Future<void> add(LocalComic comic, [String? id]) async {
+  void _upsertComicRow(LocalComic comic, [String? id]) {
     var old = find(id ?? comic.id, comic.comicType);
     // A resumed task may report chapters already present in the database.
     // Merge idempotently so retries never duplicate chapter identifiers.
@@ -541,7 +541,25 @@ class LocalManager with ChangeNotifier {
         comic.managedByApp ? 1 : 0,
       ],
     );
+  }
+
+  Future<void> add(LocalComic comic, [String? id]) async {
+    _upsertComicRow(comic, id);
     notifyListeners();
+  }
+
+  void _upsertComicsBatch(List<LocalComic> comics) {
+    if (comics.isEmpty) return;
+    _db.execute('BEGIN;');
+    try {
+      for (final comic in comics) {
+        _upsertComicRow(comic);
+      }
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
   }
 
   void remove(String id, ComicType comicType) async {
@@ -668,54 +686,142 @@ class LocalManager with ChangeNotifier {
     await dir.delete(recursive: true);
   }
 
-  Future<LocalRefreshResult> refresh({bool Function()? isCanceled}) async {
+  static const _imageExtensions = {
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'gif',
+    'jpe',
+    'avif',
+    'bmp',
+  };
+
+  Future<bool> _isSymlink(FileSystemEntity entity) async {
+    if (entity.path.startsWith('android://')) return false;
+    return await FileSystemEntity.type(entity.path, followLinks: false) ==
+        FileSystemEntityType.link;
+  }
+
+  Future<LocalRefreshResult> refresh({
+    bool Function()? isCanceled,
+    void Function(int processed, int total)? onProgress,
+  }) async {
     final root = Directory(path);
     if (!await root.exists()) {
       return const LocalRefreshResult(0, 0, 0, true);
     }
+    final comicDirs = <Directory>[];
+    final seenCanonicalDirs = <String>{};
+    final frameWatch = Stopwatch()..start();
+
+    Future<void> yieldFrameIfNeeded() async {
+      if (frameWatch.elapsedMilliseconds >= 8) {
+        await Future<void>.delayed(Duration.zero);
+        frameWatch.reset();
+      }
+    }
+
+    await for (final entity in root.list()) {
+      if (isCanceled?.call() == true) {
+        return const LocalRefreshResult(0, 0, 0, true);
+      }
+      if (entity is! Directory || await _isSymlink(entity)) {
+        continue;
+      }
+      comicDirs.add(entity);
+      seenCanonicalDirs.add(path_utils.canonicalize(entity.path));
+      await yieldFrameIfNeeded();
+    }
+
+    final total = comicDirs.length;
+    onProgress?.call(0, total);
+
     var discovered = 0;
     var updated = 0;
     var missing = 0;
+    final allExisting = getComics(LocalSortType.timeDesc);
     final known = <String, LocalComic>{
-      for (final comic in getComics(LocalSortType.timeDesc))
+      for (final comic in allExisting)
         path_utils.canonicalize(comic.baseDir): comic,
     };
-    await for (final entity in root.list()) {
+    final knownByTitleOrDir = <String, String>{};
+    for (final comic in allExisting) {
+      knownByTitleOrDir.putIfAbsent(comic.title, () => comic.id);
+      knownByTitleOrDir.putIfAbsent(comic.directory, () => comic.id);
+    }
+    var nextLocalId = int.parse(findValidId(ComicType.local));
+    final pendingUpserts = <LocalComic>[];
+    final progressWatch = Stopwatch()..start();
+
+    for (var i = 0; i < total; i++) {
       if (isCanceled?.call() == true) {
+        if (pendingUpserts.isNotEmpty) {
+          _upsertComicsBatch(pendingUpserts);
+          notifyListeners();
+        }
         return LocalRefreshResult(discovered, updated, missing, true);
       }
-      if (entity is! Directory ||
-          FileSystemEntity.typeSync(entity.path, followLinks: false) ==
-              FileSystemEntityType.link) {
+
+      final entity = comicDirs[i];
+      final canonical = path_utils.canonicalize(entity.path);
+      final scanned = await _scanComicDirectory(entity);
+      if (scanned == null) {
+        await yieldFrameIfNeeded();
+        if (progressWatch.elapsedMilliseconds >= 50 || i + 1 == total) {
+          onProgress?.call(i + 1, total);
+          progressWatch.reset();
+        }
         continue;
       }
-      final canonical = path_utils.canonicalize(entity.path);
-      if (await entity.joinFile(".venera_download.json").exists()) continue;
-      final existing = known[canonical];
-      final imageFiles = await _imageFiles(entity);
+
       final chapterDirs = <Directory>[];
-      await for (final child in entity.list()) {
-        if (child is Directory &&
-            FileSystemEntity.typeSync(child.path, followLinks: false) !=
-                FileSystemEntityType.link &&
-            (await _imageFiles(child)).isNotEmpty) {
-          chapterDirs.add(child);
+      final chapterFirstImages = <String, String>{};
+      for (final child in scanned.candidateChapters) {
+        if (isCanceled?.call() == true) {
+          if (pendingUpserts.isNotEmpty) {
+            _upsertComicsBatch(pendingUpserts);
+            notifyListeners();
+          }
+          return LocalRefreshResult(discovered, updated, missing, true);
         }
+        final firstImage = await _firstChapterImage(child);
+        if (firstImage != null) {
+          chapterDirs.add(child);
+          chapterFirstImages[child.name] = firstImage;
+        }
+        await yieldFrameIfNeeded();
       }
       chapterDirs.sort((a, b) {
         final result = compareChapterTitles(a.name, b.name);
         return result == 0 ? naturalCompare(a.name, b.name) : result;
       });
-      final metadata = await _readLocalMetadata(entity);
+
+      final metadata = await _readLocalMetadataFiles(
+        scanned.metadataJsonFile,
+        scanned.comicInfoXmlFile,
+      );
+      final cover =
+          scanned.preferredCoverName ??
+          scanned.firstRootImage ??
+          (chapterDirs.isNotEmpty
+              ? FilePath.join(
+                  chapterDirs.first.name,
+                  chapterFirstImages[chapterDirs.first.name]!,
+                )
+              : null);
+      final existing = known[canonical];
       if (existing != null) {
         updated++;
-        final cover = await _findCover(entity, imageFiles, chapterDirs);
         final refreshedChapters = _chaptersFromDisk(existing, chapterDirs);
         var title = metadata?.title ?? existing.title;
         if (title != existing.title) {
-          final duplicate = findByName(title);
-          if (duplicate != null && duplicate.id != existing.id) {
+          final duplicateId = knownByTitleOrDir[title];
+          if (duplicateId != null && duplicateId != existing.id) {
             title = existing.title;
+          } else {
+            knownByTitleOrDir.remove(existing.title);
+            knownByTitleOrDir[title] = existing.id;
           }
         }
         final refreshed = LocalComic(
@@ -736,44 +842,120 @@ class LocalManager with ChangeNotifier {
           managedByApp: existing.managedByApp,
         );
         if (!_sameLocalMetadata(existing, refreshed)) {
-          await add(refreshed);
+          pendingUpserts.add(refreshed);
         }
-        continue;
+      } else if ((scanned.firstRootImage != null || chapterDirs.isNotEmpty) &&
+          cover != null) {
+        final chapters = chapterDirs.isEmpty
+            ? null
+            : ComicChapters({
+                for (final chapter in chapterDirs) chapter.name: chapter.name,
+              });
+        final id = (nextLocalId++).toString();
+        final title = metadata?.title ?? entity.name;
+        final comic = LocalComic(
+          id: id,
+          title: title,
+          subtitle: metadata?.author ?? '',
+          descriptionText: metadata?.description ?? '',
+          tags: metadata?.tags ?? const [],
+          directory: entity.name,
+          chapters: chapters,
+          cover: cover,
+          comicType: ComicType.local,
+          downloadedChapters: chapters?.ids.toList() ?? const [],
+          createdAt: validLocalModifiedTime((await entity.stat()).modified),
+        );
+        knownByTitleOrDir.putIfAbsent(title, () => id);
+        knownByTitleOrDir.putIfAbsent(comic.directory, () => id);
+        pendingUpserts.add(comic);
+        discovered++;
       }
-      if (imageFiles.isEmpty && chapterDirs.isEmpty) continue;
-      final cover = await _findCover(entity, imageFiles, chapterDirs);
-      if (cover == null) continue;
-      final chapters = chapterDirs.isEmpty
-          ? null
-          : ComicChapters({
-              for (final chapter in chapterDirs) chapter.name: chapter.name,
-            });
-      final comic = LocalComic(
-        id: findValidId(ComicType.local),
-        title: metadata?.title ?? entity.name,
-        subtitle: metadata?.author ?? '',
-        descriptionText: metadata?.description ?? '',
-        tags: metadata?.tags ?? const [],
-        directory: entity.name,
-        chapters: chapters,
-        cover: cover,
-        comicType: ComicType.local,
-        downloadedChapters: chapters?.ids.toList() ?? const [],
-        createdAt: validLocalModifiedTime((await entity.stat()).modified),
-      );
-      await add(comic);
-      discovered++;
+
+      await yieldFrameIfNeeded();
+      if (progressWatch.elapsedMilliseconds >= 50 || i + 1 == total) {
+        onProgress?.call(i + 1, total);
+        progressWatch.reset();
+      }
     }
-    for (final comic in known.values) {
-      if (comic.isMissing) missing++;
+
+    _upsertComicsBatch(pendingUpserts);
+
+    for (final entry in known.entries) {
+      if (seenCanonicalDirs.contains(entry.key)) continue;
+      if (!await Directory(entry.value.baseDir).exists()) {
+        missing++;
+      }
+      await yieldFrameIfNeeded();
     }
     notifyListeners();
     return LocalRefreshResult(discovered, updated, missing, false);
   }
 
-  Future<_LocalMetadata?> _readLocalMetadata(Directory directory) async {
-    final jsonFile = File(FilePath.join(directory.path, 'metadata.json'));
-    if (await jsonFile.exists()) {
+  Future<_ScannedComicDir?> _scanComicDirectory(Directory directory) async {
+    File? metadataJsonFile;
+    File? comicInfoXmlFile;
+    String? preferredCoverName;
+    String? firstRootImage;
+    final candidateChapters = <Directory>[];
+
+    await for (final entry in directory.list()) {
+      if (entry is File) {
+        final name = entry.name;
+        final lowerName = name.toLowerCase();
+        if (lowerName == '.venera_download.json') {
+          return null;
+        }
+        if (lowerName == 'metadata.json') {
+          metadataJsonFile = entry;
+        } else if (lowerName == 'comicinfo.xml') {
+          comicInfoXmlFile = entry;
+        } else if (_imageExtensions.contains(entry.extension.toLowerCase())) {
+          if (entry.basenameWithoutExt.toLowerCase() == 'cover') {
+            if (preferredCoverName == null ||
+                naturalCompare(name, preferredCoverName) < 0) {
+              preferredCoverName = name;
+            }
+          } else if (!lowerName.startsWith('cover.')) {
+            if (firstRootImage == null ||
+                naturalCompare(name, firstRootImage) < 0) {
+              firstRootImage = name;
+            }
+          }
+        }
+      } else if (entry is Directory && !await _isSymlink(entry)) {
+        candidateChapters.add(entry);
+      }
+    }
+
+    return _ScannedComicDir(
+      metadataJsonFile: metadataJsonFile,
+      comicInfoXmlFile: comicInfoXmlFile,
+      preferredCoverName: preferredCoverName,
+      firstRootImage: firstRootImage,
+      candidateChapters: candidateChapters,
+    );
+  }
+
+  Future<String?> _firstChapterImage(Directory chapterDir) async {
+    String? first;
+    await for (final entry in chapterDir.list()) {
+      if (entry is! File) continue;
+      if (!_imageExtensions.contains(entry.extension.toLowerCase())) continue;
+      final name = entry.name;
+      if (name.toLowerCase().startsWith('cover.')) continue;
+      if (first == null || naturalCompare(name, first) < 0) {
+        first = name;
+      }
+    }
+    return first;
+  }
+
+  Future<_LocalMetadata?> _readLocalMetadataFiles(
+    File? jsonFile,
+    File? xmlFile,
+  ) async {
+    if (jsonFile != null) {
       try {
         final decoded = jsonDecode(await jsonFile.readAsString());
         if (decoded is Map) {
@@ -810,8 +992,7 @@ class LocalManager with ChangeNotifier {
       } catch (_) {}
     }
 
-    final xmlFile = File(FilePath.join(directory.path, 'ComicInfo.xml'));
-    if (await xmlFile.exists()) {
+    if (xmlFile != null) {
       try {
         final document = XmlDocument.parse(await xmlFile.readAsString());
         String read(String name) {
@@ -909,57 +1090,6 @@ class LocalManager with ChangeNotifier {
       if (a[i] != b[i]) return false;
     }
     return true;
-  }
-
-  Future<List<File>> _imageFiles(
-    Directory directory, {
-    bool includeCover = false,
-  }) async {
-    const extensions = {
-      'jpg',
-      'jpeg',
-      'png',
-      'webp',
-      'gif',
-      'jpe',
-      'avif',
-      'bmp',
-    };
-    final files = <File>[];
-    if (!await directory.exists()) return files;
-    await for (final entity in directory.list()) {
-      if (entity is File &&
-          extensions.contains(entity.extension.toLowerCase()) &&
-          (includeCover || !entity.name.toLowerCase().startsWith('cover.'))) {
-        files.add(entity);
-      }
-    }
-    files.sort((a, b) => naturalCompare(a.name, b.name));
-    return files;
-  }
-
-  Future<String?> _findCover(
-    Directory root,
-    List<File> rootImages,
-    List<Directory> chapterDirs,
-  ) async {
-    final cover = await _imageFiles(root, includeCover: true);
-    File? preferred;
-    for (final file in cover) {
-      if (file.basenameWithoutExt.toLowerCase() == 'cover') {
-        preferred = file;
-        break;
-      }
-    }
-    if (preferred != null) return preferred.name;
-    if (rootImages.isNotEmpty) return rootImages.first.name;
-    if (chapterDirs.isNotEmpty) {
-      final images = await _imageFiles(chapterDirs.first);
-      if (images.isNotEmpty) {
-        return FilePath.join(chapterDirs.first.name, images.first.name);
-      }
-    }
-    return null;
   }
 
   Future<List<String>> getImages(String id, ComicType type, Object ep) async {
@@ -1467,6 +1597,22 @@ class LocalManager with ChangeNotifier {
     }
     return builder.toString();
   }
+}
+
+class _ScannedComicDir {
+  final File? metadataJsonFile;
+  final File? comicInfoXmlFile;
+  final String? preferredCoverName;
+  final String? firstRootImage;
+  final List<Directory> candidateChapters;
+
+  const _ScannedComicDir({
+    required this.metadataJsonFile,
+    required this.comicInfoXmlFile,
+    required this.preferredCoverName,
+    required this.firstRootImage,
+    required this.candidateChapters,
+  });
 }
 
 class LocalRefreshResult {
