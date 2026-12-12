@@ -1,5 +1,6 @@
 {
   "zh_CN": {
+    "Previous folder unavailable. Switch without moving files?": "旧目录不可用，是否跳过文件迁移并切换目录？",
     "Category layout": "分类布局",
     "Auto wrap": "自动换行",
     "Horizontal scrolling": "单行横滑",
@@ -764,6 +765,7 @@
     "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "阅读漫画或左滑可标记已看完最新章节，仍保留追更。"
   },
   "zh_TW": {
+    "Previous folder unavailable. Switch without moving files?": "舊目錄無法使用，是否略過檔案移轉並切換目錄？",
     "Category layout": "分類版面",
     "Auto wrap": "自動換行",
     "Horizontal scrolling": "單行橫滑",

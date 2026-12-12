@@ -109,6 +109,36 @@ class _AppSettingsState extends State<AppSettings> {
               return;
             }
             if (result == null) return;
+            String? missing;
+            try {
+              final old = LocalManager().directory;
+              if (!await old.exists()) {
+                if (!context.mounted) return;
+                final proceed = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: Text(
+                      'Previous folder unavailable. Switch without moving files?'
+                          .tl,
+                    ),
+                    content: Text(old.path),
+                    actions: [
+                      for (final yes in [false, true])
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, yes),
+                          child: Text((yes ? 'Continue' : 'Cancel').tl),
+                        ),
+                    ],
+                  ),
+                );
+                if (proceed != true) return;
+                missing = old.path;
+              }
+            } catch (error) {
+              if (context.mounted)
+                context.showMessage(message: error.toString());
+              return;
+            }
             var cancelled = false;
             var loadingDialog = showLoadingDialog(
               App.rootContext,
@@ -124,6 +154,7 @@ class _AppSettingsState extends State<AppSettings> {
               final res = await ImportComic.withLibraryLock(
                 () => LocalManager().setNewPath(
                   result!,
+                  confirmedUnavailablePath: missing,
                   isCancelled: () => cancelled,
                   onProgress:
                       (completedFiles, totalFiles, completedBytes, totalBytes) {

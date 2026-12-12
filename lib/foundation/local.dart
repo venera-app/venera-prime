@@ -262,6 +262,7 @@ class LocalManager with ChangeNotifier {
   // return error message if failed
   Future<String?> setNewPath(
     String newPath, {
+    String? confirmedUnavailablePath,
     CopyProgressCallback? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -290,13 +291,20 @@ class LocalManager with ChangeNotifier {
     _changingPath = true;
     try {
       final oldDirectory = directory;
+      final migrate = await oldDirectory.exists();
+      if (!migrate && confirmedUnavailablePath != oldDirectory.path) {
+        return 'Directory does not exist';
+      }
+      if (isCancelled?.call() == true) return 'Migration cancelled'.tl;
       try {
-        await copyDirectoryIsolate(
-          oldDirectory,
-          newDir,
-          onProgress: onProgress,
-          isCancelled: isCancelled,
-        );
+        if (migrate) {
+          await copyDirectoryIsolate(
+            oldDirectory,
+            newDir,
+            onProgress: onProgress,
+            isCancelled: isCancelled,
+          );
+        }
       } on CopyCancelledException {
         try {
           await newDir.deleteContents(recursive: true);
@@ -320,7 +328,7 @@ class LocalManager with ChangeNotifier {
       // The new location is committed. A locked old file on Windows must not
       // leave the running app pointing at a partially deleted old directory.
       try {
-        await oldDirectory.deleteContents(recursive: true);
+        if (migrate) await oldDirectory.deleteContents(recursive: true);
       } catch (error, stack) {
         Log.warning(
           'IO',
@@ -673,7 +681,9 @@ class LocalManager with ChangeNotifier {
 
   Future<List<Directory>> abandonedDownloads() async {
     final result = <Directory>[];
-    await for (final entity in directory.list(followLinks: false)) {
+    final root = directory;
+    if (!await root.exists()) return result;
+    await for (final entity in root.list(followLinks: false)) {
       if (entity is Directory && await _isAbandoned(entity)) result.add(entity);
     }
     return result;

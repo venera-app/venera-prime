@@ -32,6 +32,8 @@ class _LockedDirectory implements Directory {
   @override
   bool existsSync() => actual.existsSync();
   @override
+  Future<bool> exists() => actual.exists();
+  @override
   List<FileSystemEntity> listSync({
     bool recursive = false,
     bool followLinks = true,
@@ -54,6 +56,38 @@ final class _LockedOverrides extends IOOverrides {
 }
 
 void main() {
+  test(
+    'missing library needs explicit confirmation and is safe to scan',
+    () async {
+      final root = await Directory.systemTemp.createTemp('missing-library-');
+      final manager = LocalManager()..close();
+      try {
+        App.dataPath = root.path;
+        await manager.init();
+        final old = manager.directory;
+        await old.delete(recursive: true);
+        final target = await Directory('${root.path}/replacement').create();
+        expect(await manager.abandonedDownloads(), isEmpty);
+        expect(
+          await manager.setNewPath(target.path),
+          'Directory does not exist',
+        );
+        expect(manager.path, old.path);
+        expect(
+          await manager.setNewPath(
+            target.path,
+            confirmedUnavailablePath: old.path,
+          ),
+          isNull,
+        );
+        expect(manager.path, target.path);
+        expect(await old.exists(), isFalse);
+      } finally {
+        manager.close();
+        await root.delete(recursive: true);
+      }
+    },
+  );
   test(
     'committed storage migration survives Windows-style source cleanup failure',
     () async {
