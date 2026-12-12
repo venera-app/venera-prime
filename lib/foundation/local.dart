@@ -1315,15 +1315,38 @@ class LocalManager with ChangeNotifier {
     }
   }
 
-  void addTask(DownloadTask task) {
-    if (downloadingTasks.contains(task)) {
-      return;
+  void addTask(DownloadTask task) => addTasks([task]);
+
+  int queueComics(Iterable<Comic> comics) {
+    return addTasks(
+      comics.expand((comic) {
+        final source = ComicSource.find(comic.sourceKey);
+        if (source?.loadComicPages == null ||
+            isDownloaded(comic.id, ComicType.fromKey(comic.sourceKey))) {
+          return const <DownloadTask>[];
+        }
+        return [
+          ImagesDownloadTask(
+            source: source!,
+            comicId: comic.id,
+            comicTitle: comic.title,
+          ),
+        ];
+      }),
+    );
+  }
+
+  int addTasks(Iterable<DownloadTask> tasks) {
+    final additions = tasks.toSet()..removeAll(downloadingTasks);
+    if (additions.isEmpty) return 0;
+    downloadingTasks.addAll(additions);
+    for (final task in additions) {
+      task.trackBackgroundTask(queued: true);
     }
-    downloadingTasks.add(task);
-    task.trackBackgroundTask(queued: true);
     notifyListeners();
     saveCurrentDownloadingTasks();
     downloadingTasks.first.resume();
+    return additions.length;
   }
 
   void deleteComic(LocalComic c, [bool removeFileOnDisk = true]) {

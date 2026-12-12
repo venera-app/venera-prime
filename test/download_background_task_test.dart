@@ -63,6 +63,18 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test(
+    'batch enqueue skips existing and repeated comics without reordering',
+    () async {
+      ImagesDownloadTask task(String id) =>
+          ImagesDownloadTask(source: source, comicId: id, comicTitle: id);
+      expect(manager.addTasks([task('a'), task('b'), task('a')]), 2);
+      expect(manager.addTasks([task('b'), task('c')]), 1);
+      expect(manager.downloadingTasks.map((task) => task.id), ['a', 'b', 'c']);
+      await source.started.future.timeout(const Duration(seconds: 3));
+    },
+  );
+
   for (final matched in [true, false]) {
     test(
       'restored cancel checks directory ownership (matched=$matched)',

@@ -45,6 +45,18 @@ class _ExploreSettingsState extends State<ExploreSettings> {
           builder: setSearchSourcesWidget,
         ).toSliver(),
         _SwitchSetting(
+          title: 'Choose sources for aggregated search'.tl,
+          settingKey: 'chooseAggregateSources',
+          onChanged: () {
+            if (appdata.settings['chooseAggregateSources'] == true &&
+                appdata.settings['aggregateSources'] == null) {
+              appdata.settings['aggregateSources'] = List<String>.from(
+                appdata.settings['searchSources'] as List,
+              );
+            }
+          },
+        ).toSliver(),
+        _SwitchSetting(
           title: "Show favorite status on comic tile".tl,
           settingKey: "showFavoriteStatusOnTile",
         ).toSliver(),

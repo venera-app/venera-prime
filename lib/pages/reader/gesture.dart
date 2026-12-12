@@ -42,6 +42,13 @@ class _ReaderGestureDetectorState
 
   bool ignoreNextTag = false;
 
+  // A disposed scrollable may never dispatch its final ScrollEndNotification.
+  void resetChapterScroll() {
+    _scrollGeneration++;
+    _scrolling = false;
+    _stopTap = false;
+  }
+
   void ignoreNextTap() {
     ignoreNextTag = true;
   }

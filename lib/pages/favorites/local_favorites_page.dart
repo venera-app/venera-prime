@@ -249,38 +249,13 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
     });
   }
 
-  bool downloadComic(FavoriteItem c) {
-    var source = c.type.comicSource;
-    if (source != null) {
-      bool isDownloaded = LocalManager().isDownloaded(
-        c.id,
-        (c).type,
-      );
-      if (isDownloaded) {
-        return false;
-      }
-      LocalManager().addTask(ImagesDownloadTask(
-        source: source,
-        comicId: c.id,
-        comicTitle: c.title,
-      ));
-      return true;
-    }
-    return false;
-  }
-
   void downloadSelected() {
-    int count = 0;
-    for (var c in selectedComics.keys) {
-      if (downloadComic(c as FavoriteItem)) {
-        count++;
-      }
-    }
-    if (count > 0) {
-      context.showMessage(
-        message: "Added @c comics to download queue.".tlParams({"c": count}),
-      );
-    }
+    final count = LocalManager().queueComics(
+      selectedComics.keys.cast<FavoriteItem>(),
+    );
+    context.showMessage(
+      message: 'Added @c comics to download queue.'.tlParams({'c': count}),
+    );
   }
 
   var scrollController = ScrollController();
@@ -705,7 +680,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
                   icon: Icons.download,
                   text: "Download".tl,
                   onClick: () {
-                    downloadComic(c as FavoriteItem);
+                    LocalManager().queueComics([c as FavoriteItem]);
                     context.showMessage(
                       message: "Download started".tl,
                     );

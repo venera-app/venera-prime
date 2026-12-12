@@ -349,7 +349,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       context.reader.cid,
       context.reader.type.sourceKey,
       context.reader.eid,
-      context.reader.page,
+      context.reader.page + context.reader.chapterPages.offset,
       context.reader.chapter,
     );
   }
@@ -361,12 +361,12 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       String eid = context.reader.eid;
       String title = context.reader.history!.title;
       String subTitle = context.reader.history!.subtitle;
-      int maxPage = context.reader.images!.length;
+      int maxPage = context.reader.chapterPages.original.length;
       int? page = await selectImage();
       if (page == null) return;
-      page += 1;
+      page += 1 + context.reader.chapterPages.offset;
       String sourceKey = context.reader.type.sourceKey;
-      String imageKey = context.reader.images![page - 1];
+      String imageKey = context.reader.chapterPages.original[page - 1];
       List<String> tags = context.reader.widget.tags;
       String author = context.reader.widget.author;
 
@@ -429,7 +429,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
             var copy = imageFavorite.copyWith(
               page: firstPage,
               isAutoFavorite: true,
-              imageKey: context.reader.images![0],
+              imageKey: context.reader.chapterPages.original[0],
             );
             // 不是第一页的话, 自动塞一个封面进去
             imageFavoritesEp = ImageFavoritesEp(
@@ -922,7 +922,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     // Save file name: ComicName_EP{chapter}_P{page}.{ext} to avoid conflict.
     // The chapter index of different group is continuous, so we use chapter number is enough.
     var filename =
-        "${context.reader.widget.name}_EP${context.reader.chapter}_P${imageIndex + 1}${fileType.ext}";
+        "${context.reader.widget.name}_EP${context.reader.chapter}_P${imageIndex + 1 + context.reader.chapterPages.offset}${fileType.ext}";
     saveFile(data: data, filename: filename);
   }
 
@@ -934,7 +934,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     var (imageIndex, data) = result;
     var fileType = detectFileType(data);
     var filename =
-        "${context.reader.widget.name}_EP${context.reader.chapter}_P${imageIndex + 1}${fileType.ext}";
+        "${context.reader.widget.name}_EP${context.reader.chapter}_P${imageIndex + 1 + context.reader.chapterPages.offset}${fileType.ext}";
     Share.shareFile(data: data, filename: filename, mime: fileType.mime);
   }
 
@@ -944,6 +944,10 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
         comicId: context.reader.cid,
         comicSource: context.reader.type.sourceKey,
         onChanged: (key) {
+          if (key == 'comicPageSkips') {
+            context.reader.refreshTrim();
+            return;
+          }
           if (key == "readerMode") {
             context.reader.mode = ReaderMode.fromKey(
               appdata.settings.getReaderSetting(

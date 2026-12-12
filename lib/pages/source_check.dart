@@ -163,3 +163,107 @@ class _SourceCheckDialogState extends State<_SourceCheckDialog> {
     );
   }
 }
+
+class _BatchCheckDialog extends StatefulWidget {
+  const _BatchCheckDialog();
+  @override
+  State<_BatchCheckDialog> createState() => _BatchCheckDialogState();
+}
+
+class _BatchCheckDialogState extends State<_BatchCheckDialog> {
+  final sources = ComicSource.all().toList();
+  late final selected = sources.toSet();
+  final manager = SourceCheckManager.instance;
+  bool running = false;
+  bool stop = false;
+  int completed = 0;
+
+  Future<void> run() async {
+    setState(() {
+      running = true;
+      stop = false;
+      completed = 0;
+    });
+    try {
+      for (final source in sources.where(selected.contains)) {
+        if (!mounted || stop) break;
+        if (identical(ComicSource.find(source.key), source)) {
+          await manager.check(source);
+        }
+        if (mounted) setState(() => completed++);
+      }
+    } finally {
+      if (mounted) setState(() => running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('${'Check all sources'.tl} ($completed/${selected.length})'),
+    content: SizedBox(
+      width: 440,
+      height: 400,
+      child: Column(
+        children: [
+          Text(
+            'Check a sample chapter and image for each selected source. This may use reading quotas.'
+                .tl,
+          ),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: manager,
+              builder: (context, _) => ListView.builder(
+                itemCount: sources.length,
+                itemBuilder: (context, index) {
+                  final source = sources[index];
+                  final result = manager.resultFor(source);
+                  final stage = manager.stageFor(source.key);
+                  return CheckboxListTile(
+                    title: Text(source.name),
+                    value: selected.contains(source),
+                    subtitle: Text(
+                      stage?.label ??
+                          (result == null
+                              ? 'Not checked'.tl
+                              : result.readable
+                              ? 'Readable'.tl
+                              : 'Check failed at @stage'.tlParams({
+                                  'stage': result.stage.label,
+                                })),
+                    ),
+                    onChanged: running
+                        ? null
+                        : (value) => setState(() {
+                            completed = 0;
+                            if (value == true) {
+                              selected.add(source);
+                            } else {
+                              selected.remove(source);
+                            }
+                          }),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text('Close'.tl),
+      ),
+      if (running)
+        TextButton(
+          onPressed: stop ? null : () => setState(() => stop = true),
+          child: Text('Stop after current source'.tl),
+        )
+      else
+        FilledButton(
+          onPressed: selected.isEmpty ? null : run,
+          child: Text('Check'.tl),
+        ),
+    ],
+  );
+}

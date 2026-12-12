@@ -568,6 +568,14 @@ class _BodyState extends State<_Body> {
           title: Text('Comic Source'.tl),
           style: AppbarStyle.shadow,
           actions: [
+            IconButton(
+              icon: const Icon(Icons.fact_check_outlined),
+              tooltip: 'Check all sources'.tl,
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => const _BatchCheckDialog(),
+              ),
+            ),
             Tooltip(
               message: 'Reorder'.tl,
               child: IconButton(
@@ -656,6 +664,12 @@ class _BodyState extends State<_Body> {
         file.delete();
         ComicSourceManager().remove(source.key);
         SourceCheckManager.instance.clear(source.key);
+        final selected = appdata.settings['aggregateSources'];
+        if (selected is List) {
+          appdata.settings['aggregateSources'] = selected
+              .where((key) => key != source.key)
+              .toList();
+        }
         _validatePages();
         App.forceRebuild();
       },

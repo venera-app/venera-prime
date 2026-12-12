@@ -884,7 +884,12 @@ class _ActionButton extends StatelessWidget {
 }
 
 class SelectDownloadChapter extends StatefulWidget {
-  const SelectDownloadChapter(this.eps, this.finishSelect, this.downloadedEps);
+  const SelectDownloadChapter(
+    this.eps,
+    this.finishSelect,
+    this.downloadedEps, {
+    super.key,
+  });
 
   final List<String> eps;
   final void Function(List<int>) finishSelect;
@@ -999,8 +1004,9 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
                 if (widget.eps.isEmpty ||
                     !scroll.hasClients ||
                     details.localPosition.dy + scroll.offset >=
-                        extent * widget.eps.length)
+                        extent * widget.eps.length) {
                   return;
+                }
                 final i = indexAt(details.localPosition.dy);
                 if (downloaded.contains(i)) return;
                 before = {...selected};

@@ -135,8 +135,9 @@ class _AppSettingsState extends State<AppSettings> {
                 missing = old.path;
               }
             } catch (error) {
-              if (context.mounted)
+              if (context.mounted) {
                 context.showMessage(message: error.toString());
+              }
               return;
             }
             var cancelled = false;

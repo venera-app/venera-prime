@@ -10,6 +10,13 @@ import "package:venera/foundation/comic_source/comic_source.dart";
 import "package:venera/pages/search_result_page.dart";
 import "package:venera/utils/translations.dart";
 
+List<String> aggregateSelection(Iterable<String> enabled, Object? saved) {
+  final selected = saved is List ? saved.whereType<String>().toSet() : null;
+  return enabled
+      .where((key) => selected == null || selected.contains(key))
+      .toList();
+}
+
 class AggregatedSearchPage extends StatefulWidget {
   const AggregatedSearchPage({super.key, required this.keyword});
 
@@ -39,7 +46,13 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
         sources.add(source);
       }
     }
-    this.sources = sources.map((e) => ComicSource.find(e)!).toList();
+    final keys = aggregateSelection(
+      sources,
+      appdata.settings['chooseAggregateSources'] == true
+          ? appdata.settings['aggregateSources']
+          : null,
+    );
+    this.sources = keys.map((e) => ComicSource.find(e)!).toList();
     _keyword = widget.keyword;
     appdata.rememberSearch(
       SearchHistoryEntry(keyword: _keyword, sourceKey: ''),
@@ -72,6 +85,10 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
     return SmoothCustomScrollView(
       slivers: [
         SliverSearchBar(controller: controller),
+        if (sources.isEmpty)
+          SliverFillRemaining(
+            child: Center(child: Text('Select at least one search source'.tl)),
+          ),
         SliverList(
           key: ValueKey(_keyword),
           delegate: SliverChildBuilderDelegate((context, index) {

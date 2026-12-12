@@ -39,6 +39,21 @@ class _SearchPageState extends State<SearchPage> {
       ComicSource.find(searchTarget)!.searchPageData!;
 
   bool aggregatedSearch = false;
+  bool get subset => appdata.settings['chooseAggregateSources'] == true;
+  List<String> get chosen =>
+      aggregateSelection(searchSources, appdata.settings['aggregateSources']);
+
+  void saveSelection(List<String> keys) {
+    appdata.settings['aggregateSources'] = keys;
+    appdata.saveData();
+    update();
+  }
+
+  bool canAggregate() {
+    if (!subset || chosen.isNotEmpty) return true;
+    context.showMessage(message: 'Select at least one search source'.tl);
+    return false;
+  }
 
   var focusNode = FocusNode();
 
@@ -54,6 +69,7 @@ class _SearchPageState extends State<SearchPage> {
       return;
     }
     if (aggregatedSearch) {
+      if (!canAggregate()) return;
       context
           .to(() => AggregatedSearchPage(keyword: keyword))
           .then((_) => update());
@@ -77,6 +93,7 @@ class _SearchPageState extends State<SearchPage> {
       return;
     }
     if (entry.isAggregate) {
+      if (!canAggregate()) return;
       await context.to(() => AggregatedSearchPage(keyword: entry.keyword));
     } else {
       final source = ComicSource.find(entry.sourceKey!);
@@ -236,7 +253,7 @@ class _SearchPageState extends State<SearchPage> {
   void updateSearchSourcesIfNeeded() {
     var old = searchSources;
     findSearchSources();
-    if (old.isEqualTo(searchSources)) {
+    if (old.isEqualTo(searchSources) && !aggregatedSearch) {
       return;
     }
     setState(() {});
@@ -307,6 +324,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget buildSearchTarget() {
+    final active = chosen.toSet();
     var sources = searchSources.map((e) => ComicSource.find(e)!).toList();
     return SliverToBoxAdapter(
       child: Container(
@@ -330,9 +348,18 @@ class _SearchPageState extends State<SearchPage> {
               children: sources.map((e) {
                 return OptionChip(
                   text: e.name,
-                  isSelected: searchTarget == e.key || aggregatedSearch,
+                  isSelected: aggregatedSearch
+                      ? !subset || active.contains(e.key)
+                      : searchTarget == e.key,
                   onTap: () {
-                    if (aggregatedSearch) return;
+                    if (aggregatedSearch) {
+                      if (subset) {
+                        final next = chosen;
+                        if (!next.remove(e.key)) next.add(e.key);
+                        saveSelection(next);
+                      }
+                      return;
+                    }
                     setState(() {
                       searchTarget = e.key;
                       useDefaultOptions();
@@ -344,6 +371,20 @@ class _SearchPageState extends State<SearchPage> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text("Aggregated Search".tl),
+              trailing: aggregatedSearch && subset
+                  ? TextButton(
+                      onPressed: () => saveSelection(
+                        active.length == sources.length
+                            ? []
+                            : [...searchSources],
+                      ),
+                      child: Text(
+                        active.length == sources.length
+                            ? 'Deselect'.tl
+                            : 'Select All'.tl,
+                      ),
+                    )
+                  : null,
               leading: Checkbox(
                 value: aggregatedSearch,
                 onChanged: (value) {

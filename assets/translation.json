@@ -1,5 +1,14 @@
 {
   "zh_CN": {
+    "Short chapters are shown in full. Set both to zero to restore all pages.": "页数不足时显示完整章节。两项都设为 0 可恢复全部页面。",
+    "From end": "结尾页数",
+    "From start": "开头页数",
+    "Skip pages in this comic": "本漫画跳过首尾页",
+    "Check a sample chapter and image for each selected source. This may use reading quotas.": "逐个检测所选源的章节和图片，可能消耗阅读额度。",
+    "Stop after current source": "当前源完成后停止",
+    "Check all sources": "检测全部漫画源",
+    "Select at least one search source": "请至少选择一个搜索源",
+    "Choose sources for aggregated search": "自选聚合搜索源",
     "Previous folder unavailable. Switch without moving files?": "旧目录不可用，是否跳过文件迁移并切换目录？",
     "Category layout": "分类布局",
     "Auto wrap": "自动换行",
@@ -765,6 +774,15 @@
     "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "阅读漫画或左滑可标记已看完最新章节，仍保留追更。"
   },
   "zh_TW": {
+    "Short chapters are shown in full. Set both to zero to restore all pages.": "頁數不足時顯示完整章節。兩項都設為 0 可恢復全部頁面。",
+    "From end": "結尾頁數",
+    "From start": "開頭頁數",
+    "Skip pages in this comic": "本漫畫略過首尾頁",
+    "Check a sample chapter and image for each selected source. This may use reading quotas.": "逐一檢測所選來源的章節和圖片，可能消耗閱讀額度。",
+    "Stop after current source": "目前來源完成後停止",
+    "Check all sources": "檢測全部漫畫來源",
+    "Select at least one search source": "請至少選擇一個搜尋來源",
+    "Choose sources for aggregated search": "自選聚合搜尋來源",
     "Previous folder unavailable. Switch without moving files?": "舊目錄無法使用，是否略過檔案移轉並切換目錄？",
     "Category layout": "分類版面",
     "Auto wrap": "自動換行",

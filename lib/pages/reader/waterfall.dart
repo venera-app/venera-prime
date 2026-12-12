@@ -10,9 +10,10 @@ class _WaterfallMode extends _ContinuousMode {
 }
 
 class _WaterfallChapter {
-  const _WaterfallChapter(this.number, this.images);
+  const _WaterfallChapter(this.number, this.pages);
   final int number;
-  final List<String> images;
+  final ChapterPages pages;
+  List<String> get images => pages.visible;
 }
 
 /// Retains chapter metadata while image widgets remain lazily built by the list.
@@ -26,7 +27,7 @@ class _WaterfallModeState extends _ContinuousModeState {
   @override
   void initState() {
     super.initState();
-    chapters.add(_WaterfallChapter(reader.chapter, List.of(reader.images!)));
+    chapters.add(_WaterfallChapter(reader.chapter, reader.chapterPages));
   }
 
   @override
@@ -99,6 +100,7 @@ class _WaterfallModeState extends _ContinuousModeState {
       }
       if (!mounted) return;
       if (images.isEmpty) throw 'No pages in this chapter'.tl;
+      final pages = reader.trim.apply(images);
       final visible =
           itemPositionsListener.itemPositions.value
               .where((p) => p.itemTrailingEdge > 0 && p.itemLeadingEdge < 1)
@@ -109,7 +111,7 @@ class _WaterfallModeState extends _ContinuousModeState {
           .firstOrNull;
       restoring = true;
       setState(() {
-        final chapter = _WaterfallChapter(number, images);
+        final chapter = _WaterfallChapter(number, pages);
         if (forward) {
           chapters.add(chapter);
         } else {
@@ -121,7 +123,7 @@ class _WaterfallModeState extends _ContinuousModeState {
         if (!mounted) return;
         if (!forward && anchor != null && itemScrollController.isAttached) {
           itemScrollController.jumpTo(
-            index: anchor.index + images.length + 1,
+            index: anchor.index + pages.visible.length + 1,
             alignment: anchor.itemLeadingEdge,
           );
         }
@@ -194,7 +196,7 @@ class _WaterfallModeState extends _ContinuousModeState {
       reader.type.comicSource?.key,
       reader.cid,
       reader.widget.chapters?.ids.elementAtOrNull(chapter.number - 1) ?? '0',
-      page,
+      page + chapter.pages.offset,
       enableResize: true,
     );
   }
@@ -225,8 +227,7 @@ class _WaterfallModeState extends _ContinuousModeState {
         if (reader.chapter != chapter.number || reader.page != page) {
           if (reader.chapter != chapter.number) {
             reader.chapter = chapter.number;
-            reader.images = chapter.images;
-            reader.prepareSpreadLayout();
+            reader.showPages(chapter.pages);
             reader.resolveChapterNavigation();
           }
           reader.setPage(page);

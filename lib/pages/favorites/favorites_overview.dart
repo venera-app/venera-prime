@@ -77,6 +77,11 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
     final networkFavorites = _networkFavorites;
     final localFolders = LocalFavoritesManager().folderNames;
     final columns = _columns;
+    final compact = columns >= 3;
+    final textHeight = MediaQuery.textScalerOf(
+      context,
+    ).scale(compact ? 12 : 14);
+    final tileHeight = (compact ? 28 : 8) + 3 * textHeight;
 
     return SmoothCustomScrollView(
       slivers: [
@@ -194,7 +199,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
           sliver: SliverGrid.builder(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
               crossAxisCount: columns,
-              mainAxisExtent: columns >= 3 ? 64 : 42,
+              mainAxisExtent: tileHeight,
               crossAxisSpacing: 6,
               mainAxisSpacing: 4,
             ),
@@ -249,7 +254,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
             sliver: SliverGrid.builder(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
-                mainAxisExtent: columns >= 3 ? 64 : 42,
+                mainAxisExtent: tileHeight,
                 crossAxisSpacing: 6,
                 mainAxisSpacing: 4,
               ),
@@ -341,9 +346,9 @@ class _OverviewFolderTile extends StatelessWidget {
                         const SizedBox(height: 2),
                         Text(
                           title,
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: ts.s12,
+                          style: ts.s12.copyWith(height: 1.4),
                           textAlign: TextAlign.center,
                         ),
                       ],
@@ -367,9 +372,9 @@ class _OverviewFolderTile extends StatelessWidget {
                   Expanded(
                     child: Text(
                       title,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: ts.s14,
+                      style: ts.s14.copyWith(height: 1.4),
                     ),
                   ),
                   if (count != null) ...[

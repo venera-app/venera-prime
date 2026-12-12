@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:venera/foundation/local.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -183,6 +184,20 @@ class _HistoryPageState extends State<HistoryPage> {
   @override
   Widget build(BuildContext context) {
     List<Widget> selectActions = [
+      IconButton(
+        icon: const Icon(Icons.download_outlined),
+        tooltip: 'Download Selected'.tl,
+        onPressed: selectedComics.isEmpty
+            ? null
+            : () {
+                final count = LocalManager().queueComics(selectedComics.keys);
+                context.showMessage(
+                  message: 'Added @c comics to download queue.'.tlParams({
+                    'c': count,
+                  }),
+                );
+              },
+      ),
       IconButton(
         icon: const Icon(Icons.select_all),
         tooltip: "Select All".tl,

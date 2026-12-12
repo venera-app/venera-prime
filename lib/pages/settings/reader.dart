@@ -17,6 +17,75 @@ class ReaderSettings extends StatefulWidget {
 }
 
 class _ReaderSettingsState extends State<ReaderSettings> {
+  Future<void> editTrim(String source, String comic) async {
+    final current = ChapterTrim.read(
+      appdata.settings['comicPageSkips'],
+      source,
+      comic,
+    );
+    final counts = [current.start, current.end];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) => AlertDialog(
+          title: Text('Skip pages in this comic'.tl),
+          scrollable: true,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (int i = 0; i < 2; i++)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text((i == 0 ? 'From start' : 'From end').tl),
+                    ),
+                    IconButton(
+                      onPressed: counts[i] <= 0
+                          ? null
+                          : () => refresh(() => counts[i]--),
+                      icon: const Icon(Icons.remove),
+                    ),
+                    Text('${counts[i]}'),
+                    IconButton(
+                      onPressed: counts[i] >= 999
+                          ? null
+                          : () => refresh(() => counts[i]++),
+                      icon: const Icon(Icons.add),
+                    ),
+                  ],
+                ),
+              Text(
+                'Short chapters are shown in full. Set both to zero to restore all pages.'
+                    .tl,
+              ),
+            ],
+          ),
+          actions: [
+            for (final yes in [false, true])
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, yes),
+                child: Text((yes ? 'Save' : 'Cancel').tl),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final map = Map<String, dynamic>.from(
+      appdata.settings['comicPageSkips'] as Map,
+    );
+    final key = ChapterTrim.key(source, comic);
+    if (counts.every((n) => n == 0)) {
+      map.remove(key);
+    } else {
+      map[key] = counts;
+    }
+    appdata.settings['comicPageSkips'] = map;
+    unawaited(appdata.saveData());
+    widget.onChanged?.call('comicPageSkips');
+    setState(() {});
+  }
+
   static const _whiteRefreshSettingKey = 'flashWhiteScreenOnPageTurn';
 
   bool _isChapterCommentsAtEndSupported() {
@@ -111,6 +180,12 @@ class _ReaderSettingsState extends State<ReaderSettings> {
     return SmoothCustomScrollView(
       slivers: [
         SliverAppbar(title: Text("Reading".tl)),
+        if (comicId != null && sourceKey != null)
+          ListTile(
+            title: Text('Skip pages in this comic'.tl),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => editTrim(sourceKey, comicId),
+          ).toSliver(),
         if (comicId != null && sourceKey != null)
           SliverMainAxisGroup(
             slivers: [

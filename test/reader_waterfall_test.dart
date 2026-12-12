@@ -217,6 +217,22 @@ void main() {
       await tester.tapAt(tester.getRect(find.byType(Reader)).center);
       tester.view.physicalSize = const Size(1000, 1000);
       await settle();
+      appdata.settings['comicPageSkips'] = {
+        jsonEncode(['local', comic.id]): [1, 0],
+      };
+      reader.refreshTrim();
+      await settle();
+      await settle();
+      expect(reader.images.single, endsWith('/2.png'));
+      expect(reader.history.maxPage, 2);
+      final trimmed = tester.widget<ScrollablePositionedList>(
+        find.byType(ScrollablePositionedList),
+      );
+      expect(trimmed.itemCount, 6);
+      trimmed.itemScrollController!.jumpTo(index: 4);
+      await settle();
+      expect(reader.images.single, endsWith('/2.png'));
+      appdata.settings['comicPageSkips'] = <String, dynamic>{};
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(
         MaterialApp(
