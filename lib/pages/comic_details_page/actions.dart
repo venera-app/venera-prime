@@ -279,7 +279,7 @@ abstract mixin class _ComicPageActions {
       }
       await showSideBar(
         App.rootContext,
-        _SelectDownloadChapter(
+        SelectDownloadChapter(
           visible.map((i) => comic.chapters!.titles.elementAt(i)).toList(),
           (v) => selected = v.map((i) => visible[i]).toList(),
           downloaded,

@@ -883,52 +883,157 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
-class _SelectDownloadChapter extends StatefulWidget {
-  const _SelectDownloadChapter(this.eps, this.finishSelect, this.downloadedEps);
+class SelectDownloadChapter extends StatefulWidget {
+  const SelectDownloadChapter(this.eps, this.finishSelect, this.downloadedEps);
 
   final List<String> eps;
   final void Function(List<int>) finishSelect;
   final List<int> downloadedEps;
 
   @override
-  State<_SelectDownloadChapter> createState() => _SelectDownloadChapterState();
+  State<SelectDownloadChapter> createState() => _SelectDownloadChapterState();
 }
 
-class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
-  List<int> selected = [];
+class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
+  final selected = <int>{};
+  final scroll = ScrollController();
+  late final downloaded = widget.downloadedEps.toSet();
+  Timer? timer;
+  double extent = 64;
+  double pointer = 0;
+  int? anchor;
+  int? last;
+  Set<int> before = {};
+
+  int indexAt(double y) =>
+      ((scroll.offset + y.clamp(0, scroll.position.viewportDimension - 0.01)) /
+              extent)
+          .floor()
+          .clamp(0, widget.eps.length - 1);
+
+  void stop() {
+    timer?.cancel();
+    timer = null;
+    anchor = last = null;
+    before = {};
+  }
+
+  void selectRange() {
+    final start = anchor;
+    if (start == null || !scroll.hasClients) return;
+    final end = indexAt(pointer);
+    if (end == last) return;
+    last = end;
+    setState(() {
+      selected
+        ..clear()
+        ..addAll(before);
+      final step = end < start ? -1 : 1;
+      for (int i = start; i != end + step; i += step) {
+        if (downloaded.contains(i)) continue;
+        if (before.contains(start)) {
+          selected.remove(i);
+        } else {
+          selected.add(i);
+        }
+      }
+    });
+  }
+
+  void move(double y) {
+    if (anchor == null) return;
+    pointer = y;
+    selectRange();
+    final height = scroll.position.viewportDimension;
+    final edge = (height / 4).clamp(0.0, 56.0);
+    final velocity = y < edge
+        ? -9.0
+        : y > height - edge
+        ? 9.0
+        : 0.0;
+    timer?.cancel();
+    if (velocity == 0) return;
+    timer = Timer.periodic(const Duration(milliseconds: 16), (tick) {
+      if (!scroll.hasClients) return stop();
+      final next = (scroll.offset + velocity).clamp(
+        0.0,
+        scroll.position.maxScrollExtent,
+      );
+      if (next == scroll.offset) {
+        tick.cancel();
+        return;
+      }
+      scroll.jumpTo(next);
+      selectRange();
+    });
+  }
+
+  @override
+  void dispose() {
+    stop();
+    scroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    extent = 24 + MediaQuery.textScalerOf(context).scale(16) * 2.8;
     return Scaffold(
       appBar: Appbar(
-        title: Text("Download".tl),
+        title: Text('${"Download".tl} (${selected.length})'),
+        actions: [
+          IconButton(
+            tooltip: 'Clear'.tl,
+            icon: const Icon(Icons.deselect),
+            onPressed: selected.isEmpty ? null : () => setState(selected.clear),
+          ),
+        ],
         backgroundColor: context.colorScheme.surfaceContainerLow,
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: ListView.builder(
-              padding: EdgeInsets.zero,
-              itemCount: widget.eps.length,
-              itemBuilder: (context, i) {
-                return CheckboxListTile(
-                  title: Text(widget.eps[i].displayText),
-                  value:
-                      selected.contains(i) || widget.downloadedEps.contains(i),
-                  onChanged: widget.downloadedEps.contains(i)
-                      ? null
-                      : (v) {
-                          setState(() {
-                            if (selected.contains(i)) {
-                              selected.remove(i);
-                            } else {
-                              selected.add(i);
-                            }
-                          });
-                        },
-                );
+            child: GestureDetector(
+              onLongPressStart: (details) {
+                if (widget.eps.isEmpty ||
+                    !scroll.hasClients ||
+                    details.localPosition.dy + scroll.offset >=
+                        extent * widget.eps.length)
+                  return;
+                final i = indexAt(details.localPosition.dy);
+                if (downloaded.contains(i)) return;
+                before = {...selected};
+                anchor = i;
+                move(details.localPosition.dy);
               },
+              onLongPressMoveUpdate: (details) =>
+                  move(details.localPosition.dy),
+              onLongPressEnd: (_) => stop(),
+              onLongPressCancel: stop,
+              child: ListView.builder(
+                controller: scroll,
+                itemExtent: extent,
+                padding: EdgeInsets.zero,
+                itemCount: widget.eps.length,
+                itemBuilder: (context, i) => CheckboxListTile(
+                  title: Text(
+                    widget.eps[i].displayText,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  value: downloaded.contains(i) || selected.contains(i),
+                  onChanged: downloaded.contains(i)
+                      ? null
+                      : (value) => setState(() {
+                          if (value == true) {
+                            selected.add(i);
+                          } else {
+                            selected.remove(i);
+                          }
+                        }),
+                ),
+              ),
             ),
           ),
           Container(
@@ -962,7 +1067,7 @@ class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
                     onPressed: selected.isEmpty
                         ? null
                         : () {
-                            widget.finishSelect(selected);
+                            widget.finishSelect(selected.toList()..sort());
                             context.pop();
                           },
                     child: Text("Download Selected".tl),
