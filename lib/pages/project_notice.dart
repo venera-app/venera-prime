@@ -136,7 +136,7 @@ class _ProjectNoticeDialogState extends State<ProjectNoticeDialog> {
             ),
             _section(
               'Contributing',
-              'You can submit a pull request (PR) directly to the master branch without opening an issue first. Describe your changes and how you tested them. Use Issues to report bugs or suggest features.',
+              'You can submit a pull request (PR) directly to the master branch. Describe your changes and how you tested them. Use Issues to report bugs or suggest features.',
             ),
             if (_error != null)
               Text(
