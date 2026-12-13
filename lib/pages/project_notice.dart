@@ -136,7 +136,7 @@ class _ProjectNoticeDialogState extends State<ProjectNoticeDialog> {
             ),
             _section(
               'Contributing',
-              'This repository is not currently accepting pull requests. To contribute, fork the repository and make your changes, then open an issue with a link to your branch or commits and a description of the changes to request review and merging.',
+              'You can submit a pull request (PR) directly to the master branch without opening an issue first. Describe your changes and how you tested them. Use Issues to report bugs or suggest features.',
             ),
             if (_error != null)
               Text(

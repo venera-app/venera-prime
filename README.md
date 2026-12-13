@@ -20,7 +20,9 @@ Venera Prime is a local comic reader that uses JavaScript scripts to access your
 
 ## Contributing
 
-Pull requests are currently disabled. To contribute, fork this repository, make your changes, and open an [issue](https://github.com/venera-app/venera-prime/issues) with a link to your fork, branch, or commits to request a review and merge.
+Code contributions are welcome. Fork the repository and [open a pull request](https://github.com/venera-app/venera-prime/compare) against `master`. Describe what changed and how you tested it. You can submit a pull request without opening an issue first.
+
+Use [Issues](https://github.com/venera-app/venera-prime/issues/new/choose) to report bugs or suggest features. If you used AI, include the model and its role at the end of your submission as described in [AGENTS.md](AGENTS.md#ai-参与披露).
 
 ## Build from source
 1. Clone the repository
