@@ -249,13 +249,13 @@ jobs:
   Build_Windows:
     needs: Validate_Version
     if: ${{ github.event_name == 'release' || inputs.build_windows }}
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: install dependencies
         run: | 
-          choco install yq -y
+          choco install yq unzip -y --no-progress
           pip install httpx
       - name: Install Inno Setup
         run: choco install innosetup --no-progress
