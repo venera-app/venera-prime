@@ -132,7 +132,62 @@ abstract mixin class _ComicPageActions {
   void onReadEnd();
 
   void download() async {
-    if (LocalManager().isDownloading(comic.id, comic.comicType)) {
+    final existingTask = LocalManager().findDownloadingTask(
+      comic.id,
+      comic.comicType,
+    );
+    if (existingTask != null) {
+      if (comic.chapters != null &&
+          existingTask is ImagesDownloadTask &&
+          existingTask.chapters != null &&
+          !existingTask.isCommitting) {
+        final visible = ChapterVisibility.flat(
+          comic.chapters!,
+          hideDuplicates: appdata.settings['hideDuplicateChapters'] == true,
+        );
+        final downloaded = <int>[];
+        final queued = <int>[];
+        final localComic = LocalManager().find(comic.id, comic.comicType);
+        final existingChapters = <String>{
+          ...existingTask.chapters!,
+          ...existingTask.plannedChapterIds,
+        };
+        for (var idx = 0; idx < visible.length; idx++) {
+          final chapterId = comic.chapters!.ids.elementAt(visible[idx]);
+          if (localComic != null &&
+              localComic.downloadedChapters.contains(chapterId)) {
+            downloaded.add(idx);
+          } else if (existingChapters.contains(chapterId)) {
+            queued.add(idx);
+          }
+        }
+        List<int>? selected;
+        await showSideBar(
+          App.rootContext,
+          SelectDownloadChapter(
+            visible.map((i) => comic.chapters!.titles.elementAt(i)).toList(),
+            (v) => selected = v.map((i) => visible[i]).toList(),
+            downloaded,
+            queuedEps: queued,
+            isAppend: true,
+          ),
+        );
+        if (selected == null || selected!.isEmpty) return;
+        final added = existingTask.appendChapters(
+          selected!.map((i) => comic.chapters!.ids.elementAt(i)).toList(),
+          comicDetails: comic,
+        );
+        if (added > 0) {
+          LocalManager().scheduleDownloads();
+          App.rootContext.showMessage(
+            message: "Appended @a chapters".tlParams({'a': added}),
+          );
+        } else {
+          App.rootContext.showMessage(message: "No new chapters selected".tl);
+        }
+        update();
+        return;
+      }
       App.rootContext.showMessage(message: "The comic is downloading".tl);
       return;
     }

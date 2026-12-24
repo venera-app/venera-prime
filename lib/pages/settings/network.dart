@@ -28,6 +28,20 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           min: 1,
           max: 16,
         ).toSliver(),
+        _SliderSetting(
+          title: "Max Concurrent Downloads".tl,
+          settingsIndex: 'maxConcurrentDownloads',
+          interval: 1,
+          min: 0,
+          max: 16,
+        ).toSliver(),
+        _SliderSetting(
+          title: "Chapter Prefetch Window".tl,
+          settingsIndex: 'chapterPrefetchWindow',
+          interval: 1,
+          min: 1,
+          max: 2,
+        ).toSliver(),
       ],
     );
   }

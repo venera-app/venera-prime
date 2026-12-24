@@ -865,7 +865,9 @@ class _LocalState extends State<_Local> {
                     Button.outlined(
                       child: Row(
                         children: [
-                          if (LocalManager().downloadingTasks.first.isPaused)
+                          if (!LocalManager().downloadingTasks.any(
+                            (task) => task.isRunning,
+                          ))
                             const Icon(Icons.pause_circle_outline, size: 18)
                           else
                             const _AnimatedDownloadingIcon(),

@@ -531,6 +531,8 @@ class Settings with ChangeNotifier {
     'showBackgroundTaskButton': true,
     'autoUpdateComicSources': false,
     'downloadThreads': 5,
+    'maxConcurrentDownloads': 5,
+    'chapterPrefetchWindow': 1,
     'enableLongPressToZoom': true,
     'longPressZoomPosition': "press", // press, center
     'checkUpdateOnStart': true,

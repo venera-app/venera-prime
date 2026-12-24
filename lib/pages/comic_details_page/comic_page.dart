@@ -888,12 +888,16 @@ class SelectDownloadChapter extends StatefulWidget {
     this.eps,
     this.finishSelect,
     this.downloadedEps, {
+    this.queuedEps = const [],
+    this.isAppend = false,
     super.key,
   });
 
   final List<String> eps;
   final void Function(List<int>) finishSelect;
   final List<int> downloadedEps;
+  final List<int> queuedEps;
+  final bool isAppend;
 
   @override
   State<SelectDownloadChapter> createState() => _SelectDownloadChapterState();
@@ -902,7 +906,8 @@ class SelectDownloadChapter extends StatefulWidget {
 class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
   final selected = <int>{};
   final scroll = ScrollController();
-  late final downloaded = widget.downloadedEps.toSet();
+  late final queued = widget.queuedEps.toSet();
+  late final downloaded = {...widget.downloadedEps, ...widget.queuedEps};
   Timer? timer;
   double extent = 64;
   double pointer = 0;
@@ -985,7 +990,9 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
     extent = 24 + MediaQuery.textScalerOf(context).scale(16) * 2.8;
     return Scaffold(
       appBar: Appbar(
-        title: Text('${"Download".tl} (${selected.length})'),
+        title: Text(
+          '${(widget.isAppend ? "Append Download" : "Download").tl} (${selected.length})',
+        ),
         actions: [
           IconButton(
             tooltip: 'Clear'.tl,
@@ -1028,6 +1035,10 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  subtitle: queued.contains(i) &&
+                          !widget.downloadedEps.contains(i)
+                      ? Text("Queued".tl, style: ts.s12)
+                      : null,
                   value: downloaded.contains(i) || selected.contains(i),
                   onChanged: downloaded.contains(i)
                       ? null
@@ -1057,14 +1068,16 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
                     onPressed: () {
                       var res = <int>[];
                       for (int i = 0; i < widget.eps.length; i++) {
-                        if (!widget.downloadedEps.contains(i)) {
+                        if (!downloaded.contains(i)) {
                           res.add(i);
                         }
                       }
                       widget.finishSelect(res);
                       context.pop();
                     },
-                    child: Text("Download All".tl),
+                    child: Text(
+                      (widget.isAppend ? "Append All" : "Download All").tl,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -1076,7 +1089,12 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
                             widget.finishSelect(selected.toList()..sort());
                             context.pop();
                           },
-                    child: Text("Download Selected".tl),
+                    child: Text(
+                      (widget.isAppend
+                              ? "Append Selected"
+                              : "Download Selected")
+                          .tl,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 16),

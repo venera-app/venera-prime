@@ -8,9 +8,11 @@ import 'package:path/path.dart' as path_utils;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:xml/xml.dart';
+import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/background_tasks.dart';
 import 'package:venera/foundation/comic_type.dart';
+import 'package:venera/foundation/download_scheduler.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/network/download.dart';
@@ -1186,10 +1188,90 @@ class LocalManager with ChangeNotifier {
 
   List<DownloadTask> downloadingTasks = [];
 
+  bool isDownloadQueuePaused = false;
+
+  int get maxConcurrentDownloads {
+    final value = appdata.settings['maxConcurrentDownloads'];
+    if (value is! num || !value.isFinite) return 5;
+    final parsed = value.toInt();
+    return parsed < 0 ? 0 : parsed;
+  }
+
   bool isDownloading(String id, ComicType type) {
-    return downloadingTasks.any(
-      (element) => element.id == id && element.comicType == type,
+    return findDownloadingTask(id, type) != null;
+  }
+
+  DownloadTask? findDownloadingTask(String id, ComicType type) {
+    for (final task in downloadingTasks) {
+      if (task.id == id && task.comicType == type) return task;
+    }
+    return null;
+  }
+
+  void scheduleDownloads() {
+    if (downloadingTasks.isEmpty) return;
+    final entries = [
+      for (final task in downloadingTasks)
+        DownloadQueueEntry(
+          sourceKey: task.sourceKey,
+          isRunning: task.isRunning,
+          isBlocked: task.isBlocked,
+        ),
+    ];
+    final toStart = selectDownloadsToStart(
+      entries,
+      maxConcurrent: maxConcurrentDownloads,
+      globalPaused: isDownloadQueuePaused,
     );
+    for (final index in toStart) {
+      downloadingTasks[index].resume();
+    }
+    notifyListeners();
+  }
+
+  void pauseAllDownloads() {
+    isDownloadQueuePaused = true;
+    for (final task in downloadingTasks) {
+      if (task.isRunning) {
+        task.pause();
+      }
+    }
+    saveCurrentDownloadingTasks();
+    notifyListeners();
+  }
+
+  void resumeAllDownloads() {
+    isDownloadQueuePaused = false;
+    for (final task in downloadingTasks) {
+      task.clearManualPause();
+    }
+    saveCurrentDownloadingTasks();
+    scheduleDownloads();
+  }
+
+  void pauseTaskManually(DownloadTask task) {
+    if (!downloadingTasks.contains(task)) return;
+    task.pauseManually();
+    saveCurrentDownloadingTasks();
+    scheduleDownloads();
+  }
+
+  /// Starts a single task regardless of [maxConcurrentDownloads] and global
+  /// pause. Any other running task from the same source yields (paused, not
+  /// removed from the queue).
+  void startTaskManually(DownloadTask task) {
+    if (!downloadingTasks.contains(task)) return;
+    task.clearManualPause();
+    for (final other in downloadingTasks) {
+      if (!identical(other, task) &&
+          other.sourceKey == task.sourceKey &&
+          other.isRunning) {
+        other.pause();
+      }
+    }
+    task.resume();
+    saveCurrentDownloadingTasks();
+    notifyListeners();
   }
 
   Future<Directory> findValidDirectory(
@@ -1228,33 +1310,42 @@ class LocalManager with ChangeNotifier {
     }
     task.completeBackgroundTask();
     notifyListeners();
-    downloadingTasks.firstOrNull?.resume();
+    scheduleDownloads();
   }
 
   void removeTask(DownloadTask task) {
     downloadingTasks.remove(task);
     notifyListeners();
     saveCurrentDownloadingTasks();
+    scheduleDownloads();
   }
 
   void moveToFirst(DownloadTask task) {
-    if (downloadingTasks.first != task) {
-      var shouldResume = !downloadingTasks.first.isPaused;
-      downloadingTasks.first.pause();
-      downloadingTasks.remove(task);
-      downloadingTasks.insert(0, task);
-      notifyListeners();
-      saveCurrentDownloadingTasks();
-      if (shouldResume) {
-        downloadingTasks.first.resume();
-      }
+    if (downloadingTasks.isEmpty || downloadingTasks.first == task) return;
+    final index = downloadingTasks.indexOf(task);
+    if (index < 0) return;
+    final otherSameSourceRunning = downloadingTasks
+        .where(
+          (other) =>
+              !identical(other, task) &&
+              other.sourceKey == task.sourceKey &&
+              other.isRunning,
+        )
+        .toList();
+    for (final other in otherSameSourceRunning) {
+      other.pause();
     }
+    downloadingTasks.removeAt(index);
+    downloadingTasks.insert(0, task);
+    notifyListeners();
+    saveCurrentDownloadingTasks();
+    scheduleDownloads();
   }
 
   void retryTask(DownloadTask task) {
-    if (!downloadingTasks.contains(task) || !task.isError) return;
-    moveToFirst(task);
-    task.resume();
+    if (!downloadingTasks.contains(task)) return;
+    if (!task.isError && task.failures.isEmpty) return;
+    task.retryAllFailures();
   }
 
   Future<void> _taskSaveTail = Future<void>.value();
@@ -1343,9 +1434,10 @@ class LocalManager with ChangeNotifier {
     for (final task in additions) {
       task.trackBackgroundTask(queued: true);
     }
+    isDownloadQueuePaused = false;
     notifyListeners();
     saveCurrentDownloadingTasks();
-    downloadingTasks.first.resume();
+    scheduleDownloads();
     return additions.length;
   }
 
@@ -1405,7 +1497,7 @@ class LocalManager with ChangeNotifier {
   void batchDeleteComics(
     List<LocalComic> comics, [
     bool removeFileOnDisk = true,
-    bool removeFavoriteAndHistory = true,
+    bool removeFavoriteAndHistory = false,
   ]) {
     if (comics.isEmpty) {
       return;
