@@ -186,32 +186,35 @@ class MyLogInterceptor implements Interceptor {
     );
     final headers = _safeHeaders(responseHeaders, const <String>{});
     final content = _bodySummary(response.data);
-    Log.addLog(
-      (response.statusCode != null && response.statusCode! < 400)
-          ? LogLevel.info
-          : LogLevel.error,
-      "Network",
-      "Response ${_safeUri(response.realUri)} ${response.statusCode}\n"
-          "headers:\n$headers\n$content",
-    );
+    final isError = response.statusCode == null || response.statusCode! >= 400;
+    if (isError || appdata.settings['logNetworkInfo'] != false) {
+      Log.addLog(
+        isError ? LogLevel.error : LogLevel.info,
+        "Network",
+        "Response ${_safeUri(response.realUri)} ${response.statusCode}\n"
+            "headers:\n$headers\n$content",
+      );
+    }
     handler.next(response);
   }
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    const String dataMask = "****** DATA_PROTECTED ******";
-    final extraMasks = (options.extra["maskHeadersInLog"] is Iterable)
-        ? (options.extra["maskHeadersInLog"] as Iterable)
-              .whereType<String>()
-              .map((e) => e.toLowerCase())
-              .toSet()
-        : <String>{};
-    Log.info(
-      "Network",
-      "${options.method} ${_safeUri(options.uri)}\n"
-          "headers:\n${_safeHeaders(options.headers, extraMasks)}\n"
-          "data:\n${options.extra["maskDataInLog"] == true ? dataMask : _safeValue(options.data)}",
-    );
+    if (appdata.settings['logNetworkInfo'] != false) {
+      const String dataMask = "****** DATA_PROTECTED ******";
+      final extraMasks = (options.extra["maskHeadersInLog"] is Iterable)
+          ? (options.extra["maskHeadersInLog"] as Iterable)
+                .whereType<String>()
+                .map((e) => e.toLowerCase())
+                .toSet()
+          : <String>{};
+      Log.info(
+        "Network",
+        "${options.method} ${_safeUri(options.uri)}\n"
+            "headers:\n${_safeHeaders(options.headers, extraMasks)}\n"
+            "data:\n${options.extra["maskDataInLog"] == true ? dataMask : _safeValue(options.data)}",
+      );
+    }
     options.connectTimeout ??= const Duration(seconds: 15);
     options.receiveTimeout ??= const Duration(seconds: 15);
     options.sendTimeout ??= const Duration(seconds: 15);

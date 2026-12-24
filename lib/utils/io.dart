@@ -296,7 +296,18 @@ Future<void> copyDirectoryIsolate(
     );
     return;
   }
-  await Isolate.run(() => overrideIO(() => copyDirectory(source, destination)));
+  final sourcePath = source.path;
+  final destPath = destination.path;
+  final needsSaf =
+      sourcePath.startsWith('android://') || destPath.startsWith('android://');
+  await Isolate.run(() async {
+    if (needsSaf) {
+      await SAFTaskWorker().init();
+    }
+    await overrideIO(
+      () => copyDirectory(Directory(sourcePath), Directory(destPath)),
+    );
+  });
 }
 
 String findValidDirectoryName(String path, String directory) {

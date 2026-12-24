@@ -531,6 +531,7 @@ class Settings with ChangeNotifier {
     'showBackgroundTaskButton': true,
     'autoUpdateComicSources': false,
     'downloadThreads': 5,
+    'logNetworkInfo': true,
     'enableLongPressToZoom': true,
     'longPressZoomPosition': "press", // press, center
     'checkUpdateOnStart': true,
