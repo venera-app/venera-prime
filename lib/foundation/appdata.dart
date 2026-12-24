@@ -13,6 +13,18 @@ import 'package:venera/utils/init.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/atomic_file.dart';
 
+class SettingsRestoreReport {
+  const SettingsRestoreReport({
+    this.restoredCount = 0,
+    this.preservedFields = const [],
+    this.discardedFields = const [],
+  });
+
+  final int restoredCount;
+  final List<String> preservedFields;
+  final List<String> discardedFields;
+}
+
 class Appdata with Init {
   Appdata._create();
 
@@ -308,6 +320,10 @@ class Appdata with Init {
     return result;
   }
 
+  /// Following fields are strictly local to the current installation even on
+  /// manual full backup restores.
+  static const _localOnlyFields = ['deviceId'];
+
   /// Following fields are related to device-specific data and should not be synced.
   static const _disableSync = [
     "proxy",
@@ -321,6 +337,104 @@ class Appdata with Init {
     "rememberReaderOrientationPerComic",
     ReaderOrientationBehavior.settingKey,
   ];
+
+  /// Restore a user-initiated full backup while keeping only device-local
+  /// identifiers and filling missing new settings with current defaults.
+  SettingsRestoreReport restoreBackupData(
+    Map<String, dynamic> data, {
+    bool persist = true,
+    bool restoreWebdav = true,
+  }) {
+    final defaults = Settings.defaultData();
+    final preserved = <String>[];
+    final discarded = <String>[];
+    var restoredCount = 0;
+
+    final currentLocalValues = <String, dynamic>{
+      for (final key in _localOnlyFields) key: settings._data[key],
+      if (!restoreWebdav) 'webdav': settings._data['webdav'],
+    };
+    for (final key in _localOnlyFields) {
+      if ((currentLocalValues[key]?.toString().isNotEmpty ?? false) ||
+          data['settings'] is Map &&
+              (data['settings'] as Map).containsKey(key)) {
+        preserved.add(key);
+      }
+    }
+    if (!restoreWebdav) {
+      preserved.add('webdav');
+    }
+
+    final nextSettings = Map<String, dynamic>.from(defaults);
+    if (data['settings'] is Map) {
+      final raw = data['settings'] as Map;
+      for (final entry in raw.entries) {
+        if (entry.key is! String) continue;
+        final key = entry.key as String;
+        if (_localOnlyFields.contains(key)) {
+          continue;
+        }
+        if (!restoreWebdav && key == 'webdav') {
+          continue;
+        }
+        final value = _sanitizeValue(entry.value);
+        final expected = defaults.containsKey(key)
+            ? defaults[key]
+            : settings._data[key];
+        if (identical(value, _invalidSetting) ||
+            !_matchesExpectedType(expected, value)) {
+          Log.warning("Appdata", "Ignoring an invalid setting: $key");
+          discarded.add(key);
+          continue;
+        }
+        if (value == null && expected != null) {
+          // Keep current version default instead of leaving null for settings
+          // that require a concrete value.
+          continue;
+        }
+        nextSettings[key] = value;
+        restoredCount++;
+      }
+      if (!raw.containsKey(ReaderOrientationBehavior.settingKey)) {
+        nextSettings[ReaderOrientationBehavior.settingKey] =
+            ReaderOrientationBehavior.fromLegacySettings(
+              rememberOrientation: raw['rememberReaderOrientation'] == true,
+              rememberPerComic:
+                  raw['rememberReaderOrientationPerComic'] == true,
+            ).storageValue;
+      } else {
+        nextSettings[ReaderOrientationBehavior.settingKey] =
+            ReaderOrientationBehavior.fromStorage(
+              nextSettings[ReaderOrientationBehavior.settingKey],
+            ).storageValue;
+      }
+    }
+
+    for (final entry in currentLocalValues.entries) {
+      nextSettings[entry.key] = entry.value;
+    }
+    settings._restoreSnapshot(nextSettings);
+
+    final remoteHistory = data['searchHistory'];
+    if (remoteHistory is List) {
+      searchHistory = remoteHistory
+          .whereType<String>()
+          .where((value) => value.length <= 4096)
+          .take(50)
+          .toList();
+    }
+    if (data.containsKey('searchRecords')) {
+      _restoreSearchRecords(data['searchRecords']);
+    }
+    if (persist) {
+      saveData();
+    }
+    return SettingsRestoreReport(
+      restoredCount: restoredCount,
+      preservedFields: preserved,
+      discardedFields: discarded,
+    );
+  }
 
   /// Sync data from another device
   void syncData(
@@ -490,7 +604,9 @@ class Settings with ChangeNotifier {
     notifyListeners();
   }
 
-  final _data = <String, dynamic>{
+  final _data = defaultData();
+
+  static Map<String, dynamic> defaultData() => <String, dynamic>{
     'comicDisplayMode': 'detailed', // detailed, brief
     'homeLayout': <String, dynamic>{},
     'comicTileScale': 1.00, // 0.75-1.25

@@ -1,5 +1,9 @@
 {
   "zh_CN": {
+    "Restored settings: @count": "已恢复设置项：@count",
+    "Preserved local fields: @fields": "已保留本机字段：@fields",
+    "Discarded invalid fields: @fields": "已丢弃非法字段：@fields",
+    "Import completed": "导入完成",
     "Short chapters are shown in full. Set both to zero to restore all pages.": "页数不足时显示完整章节。两项都设为 0 可恢复全部页面。",
     "From end": "结尾页数",
     "From start": "开头页数",
@@ -774,6 +778,10 @@
     "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "阅读漫画或左滑可标记已看完最新章节，仍保留追更。"
   },
   "zh_TW": {
+    "Restored settings: @count": "已恢復設定項：@count",
+    "Preserved local fields: @fields": "已保留本機欄位：@fields",
+    "Discarded invalid fields: @fields": "已丟棄非法欄位：@fields",
+    "Import completed": "匯入完成",
     "Short chapters are shown in full. Set both to zero to restore all pages.": "頁數不足時顯示完整章節。兩項都設為 0 可恢復全部頁面。",
     "From end": "結尾頁數",
     "From start": "開頭頁數",
