@@ -531,6 +531,8 @@ class Settings with ChangeNotifier {
     'showBackgroundTaskButton': true,
     'autoUpdateComicSources': false,
     'downloadThreads': 5,
+    'deleteLocalComicFiles': true,
+    'deleteLocalComicFavoriteAndHistory': false,
     'enableLongPressToZoom': true,
     'longPressZoomPosition': "press", // press, center
     'checkUpdateOnStart': true,

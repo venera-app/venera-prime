@@ -789,8 +789,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     await showDialog(
       context: App.rootContext,
       builder: (context) {
-        bool removeComicFile = true;
-        bool removeFavoriteAndHistory = true;
+        bool removeComicFile =
+            appdata.settings['deleteLocalComicFiles'] as bool? ?? true;
+        bool removeFavoriteAndHistory =
+            appdata.settings['deleteLocalComicFavoriteAndHistory'] as bool? ??
+            false;
         return StatefulBuilder(
           builder: (context, state) {
             return ContentDialog(
@@ -802,7 +805,8 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                     value: removeFavoriteAndHistory,
                     onChanged: (v) {
                       state(() {
-                        removeFavoriteAndHistory = !removeFavoriteAndHistory;
+                        removeFavoriteAndHistory =
+                            v ?? !removeFavoriteAndHistory;
                       });
                     },
                   ),
@@ -811,7 +815,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                     value: removeComicFile,
                     onChanged: (v) {
                       state(() {
-                        removeComicFile = !removeComicFile;
+                        removeComicFile = v ?? !removeComicFile;
                       });
                     },
                   ),
@@ -828,6 +832,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   ),
                 FilledButton(
                   onPressed: () {
+                    appdata.settings['deleteLocalComicFiles'] =
+                        removeComicFile;
+                    appdata.settings['deleteLocalComicFavoriteAndHistory'] =
+                        removeFavoriteAndHistory;
+                    appdata.saveData();
                     context.pop();
                     LocalManager().batchDeleteComics(
                       comics,
@@ -1009,7 +1018,12 @@ void showDeleteChaptersPopWindow(BuildContext context, LocalComic comic) {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.all(8.0),
+                padding: EdgeInsets.fromLTRB(
+                  8,
+                  8,
+                  8,
+                  8 + MediaQuery.of(context).padding.bottom,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [

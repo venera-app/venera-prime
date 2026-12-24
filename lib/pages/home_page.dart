@@ -612,7 +612,50 @@ class _SyncDataWidgetState extends State<_SyncDataWidget>
                   tooltip: 'Upload'.tl,
                   icon: const Icon(Icons.cloud_upload_outlined),
                   onPressed: () async {
-                    DataSync().uploadData(force: true);
+                    final res = await DataSync().uploadData(force: true);
+                    if (!context.mounted) return;
+                    if (res.error &&
+                        DataSync.isRemoteNewerError(res.errorMessage)) {
+                      final decision = await showDialog<String>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: Text('Remote backup is newer'.tl),
+                          content: Text(
+                            'A newer backup already exists on WebDAV (@detail).\n\nUploading now will advance the version and may prune today\'s previous backup. Download first to stay safe, or confirm overwrite.'
+                                .tlParams({
+                                  'detail': res.errorMessage!
+                                      .replaceFirst(
+                                        DataSync.remoteNewerPrefix,
+                                        '',
+                                      )
+                                      .trim(),
+                                }),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: Text('Cancel'.tl),
+                            ),
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, 'upload'),
+                              child: Text('Upload anyway'.tl),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, 'download'),
+                              child: Text('Download'.tl),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (decision == 'download') {
+                        await DataSync().downloadData();
+                      } else if (decision == 'upload') {
+                        await DataSync().uploadData(
+                          force: true,
+                          allowOverwriteNewer: true,
+                        );
+                      }
+                    }
                   },
                 ),
                 IconButton(

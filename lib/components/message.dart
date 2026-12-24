@@ -6,10 +6,15 @@ void showToast({
   Widget? icon,
   Widget? trailing,
   int? seconds,
+  double bottomPadding = 0,
 }) {
   var newEntry = OverlayEntry(
-    builder: (context) =>
-        _ToastOverlay(message: message, icon: icon, trailing: trailing),
+    builder: (context) => _ToastOverlay(
+      message: message,
+      icon: icon,
+      trailing: trailing,
+      bottomPadding: bottomPadding,
+    ),
   );
 
   var state = context.findAncestorStateOfType<OverlayWidgetState>();
@@ -20,7 +25,12 @@ void showToast({
 }
 
 class _ToastOverlay extends StatelessWidget {
-  const _ToastOverlay({required this.message, this.icon, this.trailing});
+  const _ToastOverlay({
+    required this.message,
+    this.icon,
+    this.trailing,
+    this.bottomPadding = 0,
+  });
 
   final String message;
 
@@ -28,10 +38,14 @@ class _ToastOverlay extends StatelessWidget {
 
   final Widget? trailing;
 
+  final double bottomPadding;
+
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
     return Positioned(
-      bottom: 24 + MediaQuery.of(context).viewInsets.bottom,
+      bottom:
+          24 + media.padding.bottom + media.viewInsets.bottom + bottomPadding,
       left: 0,
       right: 0,
       child: Align(

@@ -38,8 +38,8 @@ extension Navigation on BuildContext {
 
   bool get isDarkMode => brightness == Brightness.dark;
 
-  void showMessage({required String message}) {
-    showToast(message: message, context: this);
+  void showMessage({required String message, double bottomPadding = 0}) {
+    showToast(message: message, context: this, bottomPadding: bottomPadding);
   }
 
   Color useBackgroundColor(MaterialColor color) {
