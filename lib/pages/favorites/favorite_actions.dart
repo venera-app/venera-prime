@@ -116,7 +116,7 @@ void addFavorite(List<Comic> comics) {
   showDialog(
     context: App.rootContext,
     builder: (context) {
-      String? selectedFolder = appdata.settings['quickFavorite'];
+      String? selectedFolder = FavoriteSettings.defaultFolder;
 
       return StatefulBuilder(builder: (context, setState) {
         return ContentDialog(
@@ -138,21 +138,26 @@ void addFavorite(List<Comic> comics) {
             FilledButton(
               onPressed: () {
                 if (selectedFolder != null) {
-                  for (var comic in comics) {
-                    LocalFavoritesManager().addComic(
-                      selectedFolder!,
-                      FavoriteItem(
-                        id: comic.id,
-                        name: comic.title,
-                        coverPath: comic.cover,
-                        author: comic.subtitle ?? '',
-                        type: ComicType((comic.sourceKey == 'local'
-                            ? 0
-                            : comic.sourceKey.hashCode)),
-                        tags: comic.tags ?? [],
-                      ),
-                    );
-                  }
+                  final targetFolder = selectedFolder!;
+                  unawaited(
+                    DataSync.runBatched(() {
+                      for (var comic in comics) {
+                        LocalFavoritesManager().addComic(
+                          targetFolder,
+                          FavoriteItem(
+                            id: comic.id,
+                            name: comic.title,
+                            coverPath: comic.cover,
+                            author: comic.subtitle ?? '',
+                            type: ComicType((comic.sourceKey == 'local'
+                                ? 0
+                                : comic.sourceKey.hashCode)),
+                            tags: comic.tags ?? [],
+                          ),
+                        );
+                      }
+                    }),
+                  );
                   context.pop();
                 }
               },
@@ -171,10 +176,11 @@ String favoriteInfoTaskKey(String? folder) =>
 Future<List<FavoriteItem>> updateComicsInfo(String? folder) {
   final tasks = BackgroundTasks.instance;
   final key = favoriteInfoTaskKey(folder);
-  final result = tasks.run<List<FavoriteItem>>(key, "Update Comics Info".tl, (
-    task,
-  ) async {
-    final manager = LocalFavoritesManager();
+  final result = tasks.run<List<FavoriteItem>>(
+    key,
+    "Update Comics Info".tl,
+    (task) => DataSync.runBatched(() async {
+      final manager = LocalFavoritesManager();
     final folders = folder == null ? manager.folderNames.toList() : [folder];
     final memberships = <FavoriteItem, List<String>>{};
     for (final name in folders) {
@@ -267,7 +273,9 @@ Future<List<FavoriteItem>> updateComicsInfo(String? folder) {
           : <FavoriteItem>[];
     }
     return comics;
-  }, cancellable: true);
+    }),
+    cancellable: true,
+  );
   showBackgroundTask(App.rootContext, tasks.latest(key)!);
   return result.catchError((Object error, StackTrace stack) {
     // The registry has retained the failure; no detached route owns this job.

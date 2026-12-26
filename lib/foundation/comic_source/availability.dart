@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:venera/foundation/background_tasks.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/network/images.dart';
+import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/image_codec.dart';
 import 'package:venera/utils/translations.dart';
 
@@ -134,7 +135,7 @@ class SourceAvailabilityChecker {
     ComicSource source, {
     String? comicId,
     ValueChanged<SourceCheckStage>? onStage,
-  }) async {
+  }) => DataSync.runBatched(() async {
     var stage = SourceCheckStage.catalog;
     Comic? sample;
     String? episode;
@@ -220,7 +221,7 @@ class SourceAvailabilityChecker {
         imageKey: imageKey,
       );
     }
-  }
+  });
 }
 
 class SourceCheckManager extends ChangeNotifier {

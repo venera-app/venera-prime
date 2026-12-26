@@ -6,11 +6,14 @@ import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/image_provider/local_favorite_image.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/pages/follow_updates_page.dart';
+import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/tags_translation.dart';
+import 'package:venera/utils/translations.dart';
 import 'dart:io';
 
 import 'app.dart';
@@ -226,18 +229,25 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
 
   bool hasNewUpdate;
 
+  String? latestChapterName;
+
+  Set<String> newChapterIds;
+
   FavoriteItemWithUpdateInfo(
     FavoriteItem item,
     this.updateTime,
     this.hasNewUpdate,
     int? lastCheckTime, {
     int? lastAttemptTime,
+    this.latestChapterName,
+    Set<String>? newChapterIds,
   }) : lastCheckTime = lastCheckTime == null
            ? null
            : DateTime.fromMillisecondsSinceEpoch(lastCheckTime),
        lastAttemptTime = lastAttemptTime == null
            ? null
            : DateTime.fromMillisecondsSinceEpoch(lastAttemptTime),
+       newChapterIds = newChapterIds ?? <String>{},
        super(
          id: item.id,
          name: item.name,
@@ -264,6 +274,10 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
       }
     }
     var sourceName = type.comicSource?.name ?? "Unknown";
+    final chapter = latestChapterName?.replaceAll('\n', ' ').trim();
+    if (chapter != null && chapter.isNotEmpty) {
+      return "$updateTime | $sourceName | $chapter";
+    }
     return "$updateTime | $sourceName";
   }
 
@@ -272,12 +286,18 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
     return other is FavoriteItemWithUpdateInfo &&
         other.updateTime == updateTime &&
         other.hasNewUpdate == hasNewUpdate &&
+        other.latestChapterName == latestChapterName &&
+        setEquals(other.newChapterIds, newChapterIds) &&
         super == other;
   }
 
   @override
   int get hashCode =>
-      super.hashCode ^ updateTime.hashCode ^ hasNewUpdate.hashCode;
+      super.hashCode ^
+      updateTime.hashCode ^
+      hasNewUpdate.hashCode ^
+      latestChapterName.hashCode ^
+      Object.hashAllUnordered(newChapterIds);
 }
 
 class LocalFavoritesManager with ChangeNotifier {
@@ -376,6 +396,157 @@ class LocalFavoritesManager with ChangeNotifier {
     }
     await initCounts();
     isInitialized = true;
+  }
+
+  /// Ensure the built-in Default and Follow Updates folders exist and are bound
+  /// when not already configured by the user.
+  void ensureDefaultFolders({bool save = true}) {
+    if (!isInitialized) return;
+    var changed = false;
+
+    final currentDefault = FavoriteSettings.defaultFolder;
+    if (currentDefault != null && existsFolder(currentDefault)) {
+      if (appdata.settings[FavoriteSettings.defaultFolderKey] !=
+              currentDefault ||
+          appdata.settings[FavoriteSettings.legacyQuickFavoriteKey] !=
+              currentDefault) {
+        FavoriteSettings.setDefaultFolder(currentDefault);
+        changed = true;
+      }
+    } else {
+      final defaultName = 'Default Favorites'.tl;
+      if (!existsFolder(defaultName)) {
+        createFolder(defaultName);
+      }
+      FavoriteSettings.setDefaultFolder(defaultName);
+      changed = true;
+    }
+
+    final followDisabled = FavoriteSettings.followDisabled;
+    final currentFollow = FavoriteSettings.followFolder;
+    if (currentFollow != null && existsFolder(currentFollow)) {
+      prepareTableForFollowUpdates(currentFollow, false);
+    } else if (!followDisabled) {
+      final followName = 'Follow Updates'.tl;
+      if (!existsFolder(followName)) {
+        createFolder(followName);
+      }
+      prepareTableForFollowUpdates(followName, false);
+      FavoriteSettings.setFollowFolder(followName);
+      changed = true;
+    }
+
+    if (changed && save) {
+      unawaited(appdata.saveData(false));
+    }
+  }
+
+  String getOrCreateDefaultFavoriteFolder() {
+    final current = FavoriteSettings.defaultFolder;
+    if (current != null && existsFolder(current)) {
+      return current;
+    }
+    ensureDefaultFolders();
+    return FavoriteSettings.defaultFolder!;
+  }
+
+  void _syncFolderSettingsOnChange(String oldName, String? newName) {
+    var settingsChanged = false;
+    if (appdata.settings[FavoriteSettings.defaultFolderKey] == oldName ||
+        appdata.settings[FavoriteSettings.legacyQuickFavoriteKey] == oldName) {
+      FavoriteSettings.setDefaultFolder(newName);
+      settingsChanged = true;
+    }
+    if (FavoriteSettings.followFolder == oldName) {
+      FavoriteSettings.setFollowFolder(newName);
+      if (newName == null) {
+        FavoriteSettings.setFollowDisabled(true);
+      }
+      settingsChanged = true;
+      updateFollowUpdatesUI();
+    }
+    if (settingsChanged) {
+      unawaited(appdata.saveData());
+    }
+  }
+
+  String? _activeFollowFolder() {
+    final folder = FavoriteSettings.followFolder;
+    if (folder == null || !existsFolder(folder)) {
+      return null;
+    }
+    return folder;
+  }
+
+  bool isFollowing(String id, ComicType type) {
+    final folder = _activeFollowFolder();
+    if (folder == null) return false;
+    return comicExists(folder, id, type);
+  }
+
+  Set<String> _parseStringSet(Object? raw) {
+    if (raw is! String || raw.isEmpty) return <String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded.whereType<String>().toSet();
+      }
+    } catch (e, s) {
+      Log.error('Favorites', 'Invalid JSON string list: $e', s);
+    }
+    return <String>{};
+  }
+
+  FavoriteItemWithUpdateInfo _rowToUpdateInfo(Row row) {
+    return FavoriteItemWithUpdateInfo(
+      FavoriteItem.fromRow(row),
+      row['last_update_time'] as String?,
+      row['has_new_update'] == 1,
+      row['last_check_time'] as int?,
+      lastAttemptTime: row['last_attempt_time'] as int?,
+      latestChapterName: row.keys.contains('last_update_chapter')
+          ? row['last_update_chapter'] as String?
+          : null,
+      newChapterIds: row.keys.contains('new_chapter_ids')
+          ? _parseStringSet(row['new_chapter_ids'])
+          : null,
+    );
+  }
+
+  FavoriteItemWithUpdateInfo? getFollowUpdateInfo(String id, ComicType type) {
+    final folder = _activeFollowFolder();
+    if (folder == null) return null;
+    final table = _favoriteTable(folder);
+    final rows = _db.select(
+      '''
+      select * from $table
+      where id == ? and type == ?;
+    ''',
+      [id, type.value],
+    );
+    if (rows.isEmpty) return null;
+    return _rowToUpdateInfo(rows.first);
+  }
+
+  Set<String>? getSavedChapterBaseline(
+    String folder,
+    String id,
+    ComicType type,
+  ) {
+    if (!existsFolder(folder)) return null;
+    final table = _favoriteTable(folder);
+    final columns = _db.select('pragma table_info($table);');
+    if (!columns.any((e) => e['name'] == 'last_update_chapters')) {
+      return null;
+    }
+    final rows = _db.select(
+      'select last_update_chapters from $table where id == ? and type == ?;',
+      [id, type.value],
+    );
+    if (rows.isEmpty) return null;
+    final saved = rows.first['last_update_chapters'] as String?;
+    if (saved == null) return null;
+    return _parseStringSet(saved);
   }
 
   Future<void> initCounts() async {
@@ -806,6 +977,22 @@ class LocalFavoritesManager with ChangeNotifier {
     int? order,
     String? updateTime,
   ]) {
+    return addComicWithMetadata(
+      folder,
+      comic,
+      order: order,
+      metadata: updateTime == null
+          ? null
+          : FavoriteUpdateMetadata(updateTime: updateTime),
+    );
+  }
+
+  bool addComicWithMetadata(
+    String folder,
+    FavoriteItem comic, {
+    int? order,
+    FavoriteUpdateMetadata? metadata,
+  }) {
     if (!existsFolder(folder)) {
       throw Exception("Folder does not exists");
     }
@@ -856,18 +1043,35 @@ class LocalFavoritesManager with ChangeNotifier {
         [...params, minValue(folder) - 1],
       );
     }
-    if (updateTime != null) {
+    if (metadata != null && !metadata.isEmpty) {
       var columns = _db.select("""
       pragma table_info($table);
     """);
-      if (columns.any((element) => element["name"] == "last_update_time")) {
+      final colNames = columns.map((e) => e["name"] as String).toSet();
+      final setClauses = <String>[];
+      final updateParams = <Object?>[];
+      if (metadata.updateTime != null && colNames.contains("last_update_time")) {
+        setClauses.add("last_update_time = ?");
+        updateParams.add(metadata.updateTime);
+      }
+      if (metadata.chapterIds != null &&
+          colNames.contains("last_update_chapters")) {
+        setClauses.add("last_update_chapters = ?");
+        updateParams.add(jsonEncode(metadata.chapterIds));
+      }
+      if (metadata.latestChapterName != null &&
+          colNames.contains("last_update_chapter")) {
+        setClauses.add("last_update_chapter = ?");
+        updateParams.add(metadata.latestChapterName);
+      }
+      if (setClauses.isNotEmpty) {
         _db.execute(
           """
           update $table
-          set last_update_time = ?
+          set ${setClauses.join(', ')}
           where id == ? and type == ?;
         """,
-          [updateTime, comic.id, comic.type.value],
+          [...updateParams, comic.id, comic.type.value],
         );
       }
     }
@@ -1124,6 +1328,7 @@ class LocalFavoritesManager with ChangeNotifier {
     """,
       [name],
     );
+    _syncFolderSettingsOnChange(name, null);
     counts.remove(name);
     refreshHashedIds();
     notifyListeners();
@@ -1206,7 +1411,7 @@ class LocalFavoritesManager with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<int> removeInvalid() async {
+  Future<int> removeInvalid() => DataSync.runBatched(() async {
     int count = 0;
     await Future.microtask(() {
       var all = allComics();
@@ -1221,7 +1426,7 @@ class LocalFavoritesManager with ChangeNotifier {
       }
     });
     return count;
-  }
+  });
 
   Future<void> clearAll() async {
     close();
@@ -1290,6 +1495,7 @@ class LocalFavoritesManager with ChangeNotifier {
     }
     counts[after] = counts[before] ?? 0;
     counts.remove(before);
+    _syncFolderSettingsOnChange(before, after);
     notifyListeners();
   }
 
@@ -1336,7 +1542,7 @@ class LocalFavoritesManager with ChangeNotifier {
             UPDATE $table
             SET 
               $updateLocationSql
-              ${followUpdatesFolder == folder ? "has_new_update = 0," : ""}
+              ${followUpdatesFolder == folder ? "has_new_update = 0, new_chapter_ids = NULL," : ""}
               time = ?
             WHERE id == ? and type == ?;
           """,
@@ -1556,6 +1762,22 @@ class LocalFavoritesManager with ChangeNotifier {
         'ALTER TABLE $quotedTable ADD COLUMN last_update_chapters TEXT;',
       );
     }
+    if (!columns.any((element) => element['name'] == 'last_update_chapter')) {
+      _db.execute(
+        'ALTER TABLE $quotedTable ADD COLUMN last_update_chapter TEXT;',
+      );
+    }
+    if (!columns.any((element) => element['name'] == 'new_chapter_ids')) {
+      _db.execute(
+        'ALTER TABLE $quotedTable ADD COLUMN new_chapter_ids TEXT;',
+      );
+    }
+    if (clearData) {
+      _db.execute("""
+        update $quotedTable
+        set new_chapter_ids = NULL;
+      """);
+    }
   }
 
   bool updateUpdateTime(
@@ -1565,11 +1787,15 @@ class LocalFavoritesManager with ChangeNotifier {
     String? updateTime, {
     bool markNewUpdate = true,
     List<String>? chapterIds,
+    String? latestChapterName,
+    List<String>? newChapterIds,
   }) {
     final table = _favoriteTable(folder);
     final rows = _db.select(
       """
-      select last_update_time, has_new_update, last_update_chapters from $table
+      select last_update_time, has_new_update, last_update_chapters,
+             last_update_chapter, new_chapter_ids
+      from $table
       where id == ? and type == ?;
     """,
       [id, type.value],
@@ -1588,21 +1814,33 @@ class LocalFavoritesManager with ChangeNotifier {
         Log.error('Check Updates', 'Invalid chapter baseline: $e', s);
       }
     }
-    final addedChapter =
-        oldChapters != null &&
-        chapterIds != null &&
-        chapterIds.any((id) => !oldChapters!.contains(id));
+    final detectedAddedIds =
+        oldChapters != null && chapterIds != null
+            ? chapterIds.where((id) => !oldChapters!.contains(id)).toList()
+            : const <String>[];
+    final addedChapter = detectedAddedIds.isNotEmpty;
     final changed =
         markNewUpdate &&
         ((updateTime != null && old['last_update_time'] != updateTime) ||
             addedChapter);
     // Rechecks and baseline migrations must not acknowledge an unread update.
-    final hasNewUpdate = old['has_new_update'] == 1 || changed;
+    final wasUnread = old['has_new_update'] == 1;
+    final hasNewUpdate = wasUnread || changed;
+    final mergedNewIds = <String>{
+      if (wasUnread) ..._parseStringSet(old['new_chapter_ids']),
+      if (changed) ...(newChapterIds ?? detectedAddedIds),
+    };
+    final oldChapterName = old['last_update_chapter'] as String?;
+    final nextChapterName =
+        (wasUnread && !changed && oldChapterName != null)
+            ? oldChapterName
+            : (latestChapterName ?? oldChapterName);
     _db.execute(
       """
       update $table
       set last_update_time = ?, has_new_update = ?, last_check_time = ?,
-          last_update_chapters = ?, last_attempt_time = NULL
+          last_update_chapters = ?, last_update_chapter = ?,
+          new_chapter_ids = ?, last_attempt_time = NULL
       where id == ? and type == ?;
     """,
       [
@@ -1610,6 +1848,8 @@ class LocalFavoritesManager with ChangeNotifier {
         hasNewUpdate ? 1 : 0,
         DateTime.now().millisecondsSinceEpoch,
         chapterIds == null ? savedChapters : jsonEncode(chapterIds),
+        nextChapterName,
+        mergedNewIds.isEmpty ? null : jsonEncode(mergedNewIds.toList()),
         id,
         type.value,
       ],
@@ -1656,17 +1896,7 @@ class LocalFavoritesManager with ChangeNotifier {
       select * from $table
       where has_new_update == 1;
     """);
-    return res
-        .map(
-          (e) => FavoriteItemWithUpdateInfo(
-            FavoriteItem.fromRow(e),
-            e['last_update_time'],
-            e['has_new_update'] == 1,
-            e['last_check_time'],
-            lastAttemptTime: e['last_attempt_time'],
-          ),
-        )
-        .toList();
+    return res.map(_rowToUpdateInfo).toList();
   }
 
   List<FavoriteItemWithUpdateInfo> getComicsWithUpdatesInfo(String folder) {
@@ -1677,17 +1907,7 @@ class LocalFavoritesManager with ChangeNotifier {
     var res = _db.select("""
       select * from $table;
     """);
-    return res
-        .map(
-          (e) => FavoriteItemWithUpdateInfo(
-            FavoriteItem.fromRow(e),
-            e['last_update_time'],
-            e['has_new_update'] == 1,
-            e['last_check_time'],
-            lastAttemptTime: e['last_attempt_time'],
-          ),
-        )
-        .toList();
+    return res.map(_rowToUpdateInfo).toList();
   }
 
   void markAsRead(String id, ComicType type) {
@@ -1699,7 +1919,7 @@ class LocalFavoritesManager with ChangeNotifier {
     _db.execute(
       """
       update $table
-      set has_new_update = 0
+      set has_new_update = 0, new_chapter_ids = NULL
       where id == ? and type == ? and has_new_update == 1;
     """,
       [id, type.value],

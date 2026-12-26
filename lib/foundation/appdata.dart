@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/reader_orientation_behavior.dart';
 import 'package:venera/utils/data_sync.dart';
@@ -416,6 +417,7 @@ class Appdata with Init {
               nextSettings[ReaderOrientationBehavior.settingKey],
             ).storageValue;
       }
+      FavoriteSettings.normalize(nextSettings);
     }
 
     for (final entry in currentLocalValues.entries) {
@@ -475,6 +477,7 @@ class Appdata with Init {
           }
         }
       }
+      FavoriteSettings.normalize(this.settings._data);
     }
     // Remote files may be partially written or produced by an older version.
     // Ignore malformed history instead of crashing during startup sync.
@@ -543,6 +546,9 @@ class Appdata with Init {
                 normalizedBehavior;
             shouldSaveSettings = true;
           }
+        }
+        if (FavoriteSettings.normalize(settings._data)) {
+          shouldSaveSettings = true;
         }
       }
       _restoreSearchRecords(json is Map ? json['searchRecords'] : null);
@@ -674,7 +680,11 @@ class Settings with ChangeNotifier {
     'webdav': [], // empty means not configured
     "disableSyncFields": "", // "field1, field2, ..."
     'dataVersion': 0,
-    'quickFavorite': null,
+    FavoriteSettings.legacyQuickFavoriteKey: null,
+    FavoriteSettings.defaultFolderKey: null,
+    FavoriteButtonAction.settingKey:
+        FavoriteButtonAction.openPanelWithDefault.storageValue,
+    NewChapterBadgeMode.settingKey: NewChapterBadgeMode.followOnly.storageValue,
     'enableTurnPageByVolumeKey': true,
     'enableClockAndBatteryInfoInReader': true,
     'quickCollectImage': 'No', // No, DoubleTap, Swipe
@@ -693,6 +703,7 @@ class Settings with ChangeNotifier {
     'comicSourceOrder': <String>[],
     'preloadImageCount': 4,
     'followUpdatesFolder': null,
+    FavoriteSettings.followDisabledKey: false,
     'followUpdatesCheckOnStart': true,
     'followUpdatesCheckIntervalHours': 24,
     'followUpdatesCheckFixedTime': '',

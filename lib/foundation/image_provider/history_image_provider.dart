@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/network/images.dart';
+import 'package:venera/utils/data_sync.dart';
 import '../history.dart';
 import 'base_image_provider.dart';
 import 'history_image_provider.dart' as image_provider;
@@ -59,10 +60,16 @@ class HistoryImageProvider
     }
   }
 
-  Future<String> _refreshCoverFromSource() async {
+  @visibleForTesting
+  static void clearRefreshCacheForTesting() => _sourceRefreshAt.clear();
+
+  String get _refreshKey => '${history.type.value}:${history.id}';
+
+  Future<String> _refreshCoverFromSource() => DataSync.runBatched(() async {
     var comicSource =
         history.type.comicSource ?? (throw "Comic source not found.");
-    var comic = await comicSource.loadComicInfo!(history.id);
+    _sourceRefreshAt[_refreshKey] = DateTime.now();
+    final comic = await comicSource.loadComicInfo!(history.id);
     if (comic.error) {
       throw comic.errorMessage ?? "Failed to load comic info";
     }
@@ -78,20 +85,19 @@ class HistoryImageProvider
       HistoryManager().addHistory(history);
     }
     return cover;
-  }
+  });
 
   void _scheduleSourceRefresh() {
     if (history.sourceKey == 'local' || history.type.comicSource == null) {
       return;
     }
-    final refreshKey = '${history.type.value}:${history.id}';
     final now = DateTime.now();
-    final lastRefresh = _sourceRefreshAt[refreshKey];
+    final lastRefresh = _sourceRefreshAt[_refreshKey];
     if (lastRefresh != null &&
         now.difference(lastRefresh) < _sourceRefreshInterval) {
       return;
     }
-    _sourceRefreshAt[refreshKey] = now;
+    _sourceRefreshAt[_refreshKey] = now;
     unawaited(
       _refreshCoverFromSource().then<void>((_) {}, onError: (_, __) {}),
     );

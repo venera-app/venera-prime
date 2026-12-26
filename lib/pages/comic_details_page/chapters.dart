@@ -1,24 +1,158 @@
 part of 'comic_page.dart';
 
 class _ComicChapters extends StatelessWidget {
-  const _ComicChapters({this.history, required this.groupedMode});
+  const _ComicChapters({
+    this.history,
+    required this.groupedMode,
+    this.followUpdateInfo,
+  });
 
   final History? history;
 
   final bool groupedMode;
 
+  final FavoriteItemWithUpdateInfo? followUpdateInfo;
+
   @override
   Widget build(BuildContext context) {
     return groupedMode
-        ? _GroupedComicChapters(history)
-        : _NormalComicChapters(history);
+        ? _GroupedComicChapters(history, followUpdateInfo: followUpdateInfo)
+        : _NormalComicChapters(history, followUpdateInfo: followUpdateInfo);
+  }
+}
+
+bool _shouldShowNewChapterBadge({
+  required String chapterId,
+  required String? latestChapterId,
+  required bool visited,
+  required FavoriteItemWithUpdateInfo? followUpdateInfo,
+}) {
+  if (visited) return false;
+  switch (FavoriteSettings.newChapterBadgeMode) {
+    case NewChapterBadgeMode.off:
+      return false;
+    case NewChapterBadgeMode.followOnly:
+      if (followUpdateInfo == null || !followUpdateInfo.hasNewUpdate) {
+        return false;
+      }
+      if (followUpdateInfo.newChapterIds.isNotEmpty) {
+        return followUpdateInfo.newChapterIds.contains(chapterId);
+      }
+      return latestChapterId != null && chapterId == latestChapterId;
+    case NewChapterBadgeMode.all:
+      if (followUpdateInfo != null &&
+          followUpdateInfo.hasNewUpdate &&
+          followUpdateInfo.newChapterIds.contains(chapterId)) {
+        return true;
+      }
+      return latestChapterId != null && chapterId == latestChapterId;
+  }
+}
+
+class _ChapterCardWithBadge extends StatelessWidget {
+  const _ChapterCardWithBadge({
+    required this.title,
+    required this.visited,
+    required this.showNewBadge,
+    required this.backgroundColor,
+    required this.borderRadius,
+    required this.onTap,
+  });
+
+  final String title;
+  final bool visited;
+  final bool showNewBadge;
+  final Color backgroundColor;
+  final double borderRadius;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final card = Material(
+      color: backgroundColor,
+      borderRadius: BorderRadius.circular(borderRadius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Center(
+            child: Text(
+              title.displayText,
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: visited ? context.colorScheme.outline : null,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+      child: showNewBadge
+          ? Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(child: card),
+                const Positioned(
+                  top: -4,
+                  right: -4,
+                  child: _NewChapterBadge(),
+                ),
+              ],
+            )
+          : card,
+    );
+  }
+}
+
+class _NewChapterBadge extends StatelessWidget {
+  const _NewChapterBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Container(
+        key: const Key('chapter-new-badge'),
+        width: 24,
+        height: 24,
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: Colors.red,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: context.colorScheme.surface,
+            width: 1.5,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            'NEW!',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 8,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
+              height: 1.0,
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
 class _NormalComicChapters extends StatefulWidget {
-  const _NormalComicChapters(this.history);
+  const _NormalComicChapters(this.history, {this.followUpdateInfo});
 
   final History? history;
+
+  final FavoriteItemWithUpdateInfo? followUpdateInfo;
 
   @override
   State<_NormalComicChapters> createState() => _NormalComicChaptersState();
@@ -84,6 +218,8 @@ class _NormalComicChaptersState extends State<_NormalComicChapters> {
           }
         }
 
+        final latestChapterId = resolveLatestChapter(state.comic).id;
+
         return SliverMainAxisGroup(
           slivers: [
             SliverToBoxAdapter(
@@ -115,34 +251,21 @@ class _NormalComicChaptersState extends State<_NormalComicChapters> {
                 var key = chapters.ids.elementAt(rawIndex);
                 var value = chapters[key]!;
                 bool visited = (history?.readEpisode ?? {}).contains(
-                  rawIndex + 1,
+                  (rawIndex + 1).toString(),
                 );
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                  child: Material(
-                    color: context.colorScheme.surfaceContainer,
-                    borderRadius: BorderRadius.circular(16),
-                    child: InkWell(
-                      onTap: () => state.read(rawIndex + 1),
-                      borderRadius: BorderRadius.circular(16),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Center(
-                          child: Text(
-                            value.displayText,
-                            maxLines: 1,
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: visited
-                                  ? context.colorScheme.outline
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                final showNewBadge = _shouldShowNewChapterBadge(
+                  chapterId: key,
+                  latestChapterId: latestChapterId,
+                  visited: visited,
+                  followUpdateInfo: widget.followUpdateInfo,
+                );
+                return _ChapterCardWithBadge(
+                  title: value,
+                  visited: visited,
+                  showNewBadge: showNewBadge,
+                  backgroundColor: context.colorScheme.surfaceContainer,
+                  borderRadius: 16,
+                  onTap: () => state.read(rawIndex + 1),
                 );
               }),
               gridDelegate: const SliverGridDelegateWithFixedHeight(
@@ -174,9 +297,11 @@ class _NormalComicChaptersState extends State<_NormalComicChapters> {
 }
 
 class _GroupedComicChapters extends StatefulWidget {
-  const _GroupedComicChapters(this.history);
+  const _GroupedComicChapters(this.history, {this.followUpdateInfo});
 
   final History? history;
+
+  final FavoriteItemWithUpdateInfo? followUpdateInfo;
 
   @override
   State<_GroupedComicChapters> createState() => _GroupedComicChaptersState();
@@ -267,6 +392,8 @@ class _GroupedComicChaptersState extends State<_GroupedComicChapters>
           }
         }
 
+        final latestChapterId = resolveLatestChapter(state.comic).id;
+
         return SliverMainAxisGroup(
           slivers: [
             SliverToBoxAdapter(
@@ -323,32 +450,19 @@ class _GroupedComicChaptersState extends State<_GroupedComicChapters>
                       history!.readEpisode.contains(groupedIndex) ||
                       history!.readEpisode.contains(rawIndex);
                 }
-                return Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                  child: Material(
-                    color: context.colorScheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(12),
-                    child: InkWell(
-                      onTap: () => state.read(chapterIndex + 1),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Center(
-                          child: Text(
-                            value.displayText,
-                            maxLines: 1,
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: visited
-                                  ? context.colorScheme.outline
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                final showNewBadge = _shouldShowNewChapterBadge(
+                  chapterId: key,
+                  latestChapterId: latestChapterId,
+                  visited: visited,
+                  followUpdateInfo: widget.followUpdateInfo,
+                );
+                return _ChapterCardWithBadge(
+                  title: value,
+                  visited: visited,
+                  showNewBadge: showNewBadge,
+                  backgroundColor: context.colorScheme.surfaceContainerLow,
+                  borderRadius: 12,
+                  onTap: () => state.read(chapterIndex + 1),
                 );
               }),
               gridDelegate: const SliverGridDelegateWithFixedHeight(

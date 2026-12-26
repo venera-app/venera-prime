@@ -14,6 +14,7 @@ import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/consts.dart';
+import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/image_provider/cached_image.dart';
@@ -21,6 +22,7 @@ import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/read_later.dart';
 import 'package:venera/utils/chapter_visibility.dart';
 import 'package:venera/utils/chapter_order.dart';
+import 'package:venera/utils/data_sync.dart';
 import 'package:venera/components/chapter_order_button.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/network/download.dart';
@@ -29,6 +31,7 @@ import 'package:venera/pages/favorites/favorites_page.dart';
 import 'package:venera/pages/reader/reader.dart';
 import 'package:venera/utils/file_type.dart';
 import 'package:venera/utils/io.dart';
+import 'package:venera/utils/latest_chapter.dart';
 import 'package:venera/utils/opencc.dart';
 import 'package:venera/utils/tags_translation.dart';
 import 'package:venera/utils/translations.dart';
@@ -81,6 +84,20 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
   @override
   History? history;
 
+  FavoriteItemWithUpdateInfo? followUpdateInfo;
+
+  bool get isFollowing => followUpdateInfo != null;
+
+  @override
+  void refreshLocalFavoriteState() {
+    final type = ComicType(widget.sourceKey.hashCode);
+    isAddToLocalFav = LocalFavoritesManager().isExist(widget.id, type);
+    followUpdateInfo = LocalFavoritesManager().getFollowUpdateInfo(
+      widget.id,
+      type,
+    );
+  }
+
   bool showAppbarTitle = false;
 
   var scrollController = ScrollController();
@@ -92,10 +109,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
   @override
   void onReadEnd() {
-    history ??= HistoryManager().find(
+    history = HistoryManager().find(
       widget.id,
       ComicType(widget.sourceKey.hashCode),
     );
+    refreshLocalFavoriteState();
     update();
   }
 
@@ -136,15 +154,27 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     return NetworkError(message: error!, retry: retry, action: action);
   }
 
+  void _onLocalFavoritesChanged() {
+    if (!mounted) return;
+    final prevFav = isAddToLocalFav;
+    final prevFollow = followUpdateInfo;
+    refreshLocalFavoriteState();
+    if (prevFav != isAddToLocalFav || prevFollow != followUpdateInfo) {
+      update();
+    }
+  }
+
   @override
   void initState() {
     scrollController.addListener(onScroll);
+    LocalFavoritesManager().addListener(_onLocalFavoritesChanged);
     super.initState();
   }
 
   @override
   void dispose() {
     scrollController.removeListener(onScroll);
+    LocalFavoritesManager().removeListener(_onLocalFavoritesChanged);
     super.dispose();
   }
 
@@ -259,10 +289,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     if (comicSource == null) {
       return const Res.error('Comic source not found');
     }
-    isAddToLocalFav = LocalFavoritesManager().isExist(
-      widget.id,
-      ComicType(widget.sourceKey.hashCode),
-    );
+    refreshLocalFavoriteState();
     history = HistoryManager().find(
       widget.id,
       ComicType(widget.sourceKey.hashCode),
@@ -426,8 +453,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                 activeIcon: const Icon(Icons.bookmark),
                 isActive: isFavorite || isAddToLocalFav,
                 text: 'Favorite'.tl,
-                onPressed: openFavPanel,
-                onLongPressed: quickFavorite,
+                onPressed: onTapFavoriteButton,
                 iconColor: context.useTextColor(Colors.purple),
               ),
               if (comicSource.commentsLoader != null)
@@ -549,19 +575,33 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     if (comic.tags.isEmpty &&
         comic.uploader == null &&
         comic.uploadTime == null &&
-        comic.uploadTime == null &&
-        comic.maxPage == null) {
+        comic.updateTime == null &&
+        comic.maxPage == null &&
+        !isFollowing) {
       return const SliverPadding(padding: EdgeInsets.zero);
     }
 
     int i = 0;
 
+    const statusNamespaces = {'status', '状态', '狀態'};
+    bool isStatusNamespace(String namespace) {
+      final lower = namespace.trim().toLowerCase();
+      if (statusNamespaces.contains(lower)) {
+        return true;
+      }
+      final translated = namespace.ts(comicSource.key).trim().toLowerCase();
+      return statusNamespaces.contains(translated) ||
+          translated == 'Status'.tl.toLowerCase();
+    }
+
     Widget buildTag({
       required String text,
       VoidCallback? onTap,
       bool isTitle = false,
+      bool highlight = false,
     }) {
       Color color;
+      Color? textColor;
       if (isTitle) {
         const colors = [
           Colors.blue,
@@ -576,6 +616,9 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
           Colors.yellow,
         ];
         color = context.useBackgroundColor(colors[(i++) % (colors.length)]);
+      } else if (highlight) {
+        color = context.colorScheme.primaryContainer;
+        textColor = context.colorScheme.onPrimaryContainer;
       } else {
         color = context.colorScheme.surfaceContainerLow;
       }
@@ -583,6 +626,9 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
       final borderRadius = BorderRadius.circular(12);
 
       const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 6);
+      final textStyle = textColor == null
+          ? null
+          : TextStyle(color: textColor, fontWeight: FontWeight.w500);
 
       if (onTap != null) {
         return Material(
@@ -612,13 +658,13 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                 ),
               ]);
             },
-            child: Text(text.displayText).padding(padding),
+            child: Text(text.displayText, style: textStyle).padding(padding),
           ),
         );
       } else {
         return Container(
           decoration: BoxDecoration(color: color, borderRadius: borderRadius),
-          child: Text(text.displayText).padding(padding),
+          child: Text(text.displayText, style: textStyle).padding(padding),
         );
       }
     }
@@ -665,6 +711,35 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     bool enableTranslation =
         App.locale.languageCode == 'zh' && comicSource.enableTagsTranslate;
 
+    var hasRenderedFollowingInStatus = false;
+    final tagRows = <Widget>[];
+    for (var e in comic.tags.entries) {
+      final isStatus = isStatusNamespace(e.key);
+      if (isStatus && e.value.isNotEmpty && isFollowing) {
+        hasRenderedFollowingInStatus = true;
+      }
+      tagRows.add(
+        buildWrap(
+          children: [
+            if (e.value.isNotEmpty)
+              buildTag(text: e.key.ts(comicSource.key), isTitle: true),
+            for (var tag in e.value)
+              buildTag(
+                text: enableTranslation
+                    ? TagsTranslation.translationTagWithNamespace(
+                        tag,
+                        e.key.toLowerCase(),
+                      )
+                    : tag,
+                onTap: () => onTapTag(tag, e.key),
+              ),
+            if (isStatus && e.value.isNotEmpty && isFollowing)
+              buildTag(text: 'Following'.tl, highlight: true),
+          ],
+        ),
+      );
+    }
+
     return SliverLazyToBoxAdapter(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -678,21 +753,12 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                 Text(comic.stars!.toStringAsFixed(2)),
               ],
             ).paddingLeft(16).paddingVertical(8),
-          for (var e in comic.tags.entries)
+          ...tagRows,
+          if (isFollowing && !hasRenderedFollowingInStatus)
             buildWrap(
               children: [
-                if (e.value.isNotEmpty)
-                  buildTag(text: e.key.ts(comicSource.key), isTitle: true),
-                for (var tag in e.value)
-                  buildTag(
-                    text: enableTranslation
-                        ? TagsTranslation.translationTagWithNamespace(
-                            tag,
-                            e.key.toLowerCase(),
-                          )
-                        : tag,
-                    onTap: () => onTapTag(tag, e.key),
-                  ),
+                buildTag(text: 'Status'.tl, isTitle: true),
+                buildTag(text: 'Following'.tl, highlight: true),
               ],
             ),
           if (comic.uploader != null)
@@ -737,6 +803,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     return _ComicChapters(
       history: history,
       groupedMode: comic.chapters!.isGrouped,
+      followUpdateInfo: followUpdateInfo,
     );
   }
 
@@ -820,7 +887,6 @@ class _ActionButton extends StatelessWidget {
     required this.icon,
     required this.text,
     required this.onPressed,
-    this.onLongPressed,
     this.activeIcon,
     this.isActive,
     this.isLoading,
@@ -841,8 +907,6 @@ class _ActionButton extends StatelessWidget {
 
   final Color? iconColor;
 
-  final void Function()? onLongPressed;
-
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -860,7 +924,6 @@ class _ActionButton extends StatelessWidget {
             onPressed();
           }
         },
-        onLongPress: onLongPressed,
         borderRadius: BorderRadius.circular(18),
         child: IconTheme.merge(
           data: IconThemeData(size: 20, color: iconColor),

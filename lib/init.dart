@@ -8,6 +8,7 @@ import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/cache_manager.dart';
 import 'package:venera/foundation/cache_maintenance_service.dart';
 import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/app_update_service.dart';
 import 'package:venera/foundation/update_schedule.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
@@ -91,6 +92,7 @@ Future<InitializationFailure?> init() async {
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }
+  LocalFavoritesManager().ensureDefaultFolders();
   final taskHistory = appdata.implicitData['backgroundTaskHistory'];
   BackgroundTasks.instance.configure(
     history: taskHistory is Map ? Map<String, dynamic>.from(taskHistory) : {},

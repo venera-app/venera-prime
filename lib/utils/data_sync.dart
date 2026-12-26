@@ -9,7 +9,6 @@ import 'package:venera/components/window_frame.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/background_tasks.dart';
-import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/res.dart';
@@ -93,7 +92,6 @@ class DataSync with ChangeNotifier {
       downloadData();
     }
     LocalFavoritesManager().addListener(onDataChanged);
-    ComicSourceManager().addListener(onDataChanged);
     if (App.isDesktop) {
       Future.delayed(const Duration(seconds: 1), () {
         final context = App.rootNavigatorKey.currentContext;
@@ -154,8 +152,69 @@ class DataSync with ChangeNotifier {
   bool _pendingUploadForced = false;
   bool _pendingUploadAllowOverwriteNewer = false;
 
+  /// Minimum interval between consecutive automatic uploads.
+  /// Prevents high-frequency runtime writes (e.g. comic source JS `saveData`
+  /// during API calls or post-restore `init()`) from flooding WebDAV.
+  @visibleForTesting
+  static Duration automaticUploadCooldown = const Duration(seconds: 5);
+
+  DateTime? _cooldownStartedAt;
+  DateTime? _lastAutomaticRequestAt;
+  Completer<void>? _cooldownWake;
+
   int _automaticUploadBatches = 0;
   bool _batchChanged = false;
+
+  /// Runs [action] inside [batchAutomaticUploads] when [DataSync] has been
+  /// initialized, coalescing any automatic sync triggers into at most one upload.
+  static Future<T> runBatched<T>(FutureOr<T> Function() action) async {
+    final sync = instance;
+    if (sync == null) {
+      return await action();
+    }
+    return sync.batchAutomaticUploads(() async => await action());
+  }
+
+  Duration _remainingCooldown({DateTime? pendingSince}) {
+    final cooldown = automaticUploadCooldown;
+    if (cooldown <= Duration.zero) return Duration.zero;
+    final now = DateTime.now();
+    var remaining = Duration.zero;
+    if (_cooldownStartedAt != null) {
+      final elapsed = now.difference(_cooldownStartedAt!);
+      if (elapsed < cooldown) {
+        remaining = cooldown - elapsed;
+      }
+    }
+    if (pendingSince != null && _lastAutomaticRequestAt != null) {
+      final maxWait = cooldown * 2;
+      final waited = now.difference(pendingSince);
+      if (waited < maxWait) {
+        final quietWindow = cooldown <= const Duration(seconds: 3)
+            ? Duration(milliseconds: cooldown.inMilliseconds ~/ 3)
+            : const Duration(milliseconds: 1500);
+        final quietElapsed = now.difference(_lastAutomaticRequestAt!);
+        if (quietElapsed < quietWindow) {
+          var quietRemaining = quietWindow - quietElapsed;
+          final maxExtra = maxWait - waited;
+          if (quietRemaining > maxExtra) {
+            quietRemaining = maxExtra;
+          }
+          if (quietRemaining > remaining) {
+            remaining = quietRemaining;
+          }
+        }
+      }
+    }
+    return remaining;
+  }
+
+  void _wakePendingCooldown() {
+    final wake = _cooldownWake;
+    if (wake != null && !wake.isCompleted) {
+      wake.complete();
+    }
+  }
 
   /// Source requests can persist tokens while a folder is being checked.
   /// Keep those changes local until all overlapping checks have finished.
@@ -231,17 +290,26 @@ class DataSync with ChangeNotifier {
   }) {
     // Gate every automatic caller before exporting, incrementing dataVersion,
     // notifying listeners, or retaining a pending task.
-    if (!force && !isEnabled) return Future.value(const Res(true));
+    if (!force && (_isRestoringBackup || !isEnabled)) {
+      return Future.value(const Res(true));
+    }
     if (!force && _automaticUploadBatches > 0) {
       _batchChanged = true;
       return Future.value(const Res(true));
     }
+    if (!force) {
+      _lastAutomaticRequestAt = DateTime.now();
+    }
     if (_pendingUpload != null) {
       _pendingUploadForced |= force;
       _pendingUploadAllowOverwriteNewer |= allowOverwriteNewer;
+      if (force) {
+        _wakePendingCooldown();
+      }
       return _pendingUpload!;
     }
-    if (isUploading || isDownloading) {
+    final needCooldown = !force && _remainingCooldown() > Duration.zero;
+    if (isUploading || isDownloading || needCooldown) {
       final completion = Completer<Res<bool>>();
       _pendingUpload = completion.future;
       _pendingUploadForced = force;
@@ -258,8 +326,33 @@ class DataSync with ChangeNotifier {
 
   Future<void> _runPendingUpload(Completer<Res<bool>> completion) async {
     try {
-      while (isUploading || isDownloading) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+      final pendingSince = DateTime.now();
+      while (true) {
+        while (isUploading || isDownloading) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        if (!_pendingUploadForced) {
+          if (_isRestoringBackup || !isEnabled || _automaticUploadBatches > 0) {
+            break;
+          }
+          final remaining = _remainingCooldown(pendingSince: pendingSince);
+          if (remaining > Duration.zero) {
+            final wake = Completer<void>();
+            _cooldownWake = wake;
+            try {
+              await Future.any([
+                Future<void>.delayed(remaining),
+                wake.future,
+              ]);
+            } finally {
+              if (identical(_cooldownWake, wake)) {
+                _cooldownWake = null;
+              }
+            }
+            continue;
+          }
+        }
+        break;
       }
       final force = _pendingUploadForced;
       final allowOverwriteNewer = _pendingUploadAllowOverwriteNewer;
@@ -412,6 +505,7 @@ class DataSync with ChangeNotifier {
       } else {
         task.finish();
       }
+      _cooldownStartedAt = DateTime.now();
       _isUploading = false;
       notifyListeners();
     }
@@ -499,6 +593,7 @@ class DataSync with ChangeNotifier {
           skippedSources = await importAppData(localFile, sync: true);
         } finally {
           _isRestoringBackup = false;
+          _cooldownStartedAt = DateTime.now();
         }
         _rememberBackup(config, file.name!, identity);
         task.update(

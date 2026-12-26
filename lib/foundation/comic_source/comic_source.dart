@@ -123,12 +123,15 @@ class ComicSourceManager with ChangeNotifier, Init {
     notifyListeners();
   }
 
-  Future reload() async {
+  Future reload({bool sync = false}) async {
     await JsEngine().ensureInit();
     _sources.clear();
     JsEngine().runCode("ComicSource.sources = {};");
     await doInit();
     notifyListeners();
+    if (sync) {
+      DataSync.instance?.onDataChanged();
+    }
   }
 
   void add(
@@ -145,6 +148,7 @@ class ComicSourceManager with ChangeNotifier, Init {
       );
     }
     notifyListeners();
+    DataSync.instance?.onDataChanged();
   }
 
   void remove(String key) {
@@ -152,6 +156,7 @@ class ComicSourceManager with ChangeNotifier, Init {
     _updateUrls.remove(key);
     ComicSourceLibraryManager.clearProvenance(key);
     notifyListeners();
+    DataSync.instance?.onDataChanged();
   }
 
   bool get isEmpty => _sources.isEmpty;
@@ -212,6 +217,7 @@ class ComicSourceManager with ChangeNotifier, Init {
       _sources[index] = source;
     }
     notifyListeners();
+    DataSync.instance?.onDataChanged();
   }
 
   void setUpdateUrl(String key, String url) {

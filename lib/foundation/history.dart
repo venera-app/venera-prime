@@ -606,7 +606,7 @@ class HistoryManager with ChangeNotifier {
     StreamController<RefreshProgress> controller,
     bool Function() isCancelled,
     void Function(History history, String reason)? onError,
-  ) async {
+  ) => DataSync.runBatched(() async {
     final histories = getAll();
     final remote = histories.where((h) => h.type != ComicType.local).toList();
     final skipped = histories.length - remote.length;
@@ -667,7 +667,7 @@ class HistoryManager with ChangeNotifier {
     );
     await producer;
     notifyListeners();
-  }
+  });
 }
 
 class RefreshProgress {

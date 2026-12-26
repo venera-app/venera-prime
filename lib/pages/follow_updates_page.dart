@@ -6,6 +6,7 @@ import 'package:venera/components/background_tasks.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/utils/data_sync.dart';
@@ -450,14 +451,17 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
                         title: "Mark all as read".tl,
                         content: "Do you want to mark all as read?".tl,
                         onConfirm: () {
-                          for (var comic in updatedComics) {
-                            LocalFavoritesManager().markAsRead(
-                              comic.id,
-                              comic.type,
-                            );
-                          }
-                          updateFollowUpdatesUI();
-                          appdata.saveData();
+                          unawaited(
+                            DataSync.runBatched(() {
+                              for (var comic in updatedComics) {
+                                LocalFavoritesManager().markAsRead(
+                                  comic.id,
+                                  comic.type,
+                                );
+                              }
+                              updateFollowUpdatesUI();
+                            }),
+                          );
                         },
                       );
                     },
@@ -514,7 +518,6 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
                   // Acknowledge the current update only. Keep the favorite,
                   // chapter baseline and tracking configuration intact.
                   LocalFavoritesManager().markAsRead(item.id, item.type);
-                  appdata.saveData();
                 },
                 child: child,
               );
@@ -703,7 +706,8 @@ abstract class FollowUpdatesService {
   static BackgroundTask selectFolder(String folder) {
     _folderSelection?.requestCancel();
     final generation = ++_selectionGeneration;
-    final previousFolder = appdata.settings['followUpdatesFolder'];
+    final previousFolder = FavoriteSettings.followFolder;
+    final previousDisabled = FavoriteSettings.followDisabled;
     var committed = false;
     Future<void>? rollback;
     _cancelChecking?.call();
@@ -717,8 +721,9 @@ abstract class FollowUpdatesService {
         // newly selected folder committed. saveData serializes these writes.
         if (committed &&
             generation == _selectionGeneration &&
-            appdata.settings['followUpdatesFolder'] == folder) {
-          appdata.settings['followUpdatesFolder'] = previousFolder;
+            FavoriteSettings.followFolder == folder) {
+          FavoriteSettings.setFollowFolder(previousFolder);
+          FavoriteSettings.setFollowDisabled(previousDisabled);
           rollback = appdata.saveData();
           updateFollowUpdatesUI();
         }
@@ -729,7 +734,8 @@ abstract class FollowUpdatesService {
           return;
         }
         committed = true;
-        appdata.settings['followUpdatesFolder'] = folder;
+        FavoriteSettings.setFollowFolder(folder);
+        FavoriteSettings.setFollowDisabled(false);
         try {
           await appdata.saveData();
         } finally {
@@ -746,13 +752,14 @@ abstract class FollowUpdatesService {
     _folderSelection?.requestCancel();
     _selectionGeneration++;
     _cancelChecking?.call();
-    final folder = appdata.settings['followUpdatesFolder'];
+    final folder = FavoriteSettings.followFolder;
     if (folder != null) {
       BackgroundTasks.instance
           .latest('follow-updates:$folder')
           ?.requestCancel();
     }
-    appdata.settings['followUpdatesFolder'] = null;
+    FavoriteSettings.setFollowFolder(null);
+    FavoriteSettings.setFollowDisabled(true);
     unawaited(appdata.saveData());
     updateFollowUpdatesUI();
   }

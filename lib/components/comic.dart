@@ -348,8 +348,11 @@ class ComicTile extends StatelessWidget {
                         }
 
                         var children = <Widget>[];
-                        var lines = text.split('\n');
-                        lines.removeWhere((e) => e.trim().isEmpty);
+                        var lines = text
+                            .split('\n')
+                            .map((e) => e.trim())
+                            .where((e) => e.isNotEmpty)
+                            .toList();
                         if (lines.length > 3) {
                           lines = lines.sublist(0, 3);
                         }

@@ -6,6 +6,7 @@ import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/utils/channel.dart';
 import 'package:venera/utils/data_sync.dart';
+import 'package:venera/utils/latest_chapter.dart';
 import 'package:venera/utils/translations.dart';
 
 class ComicUpdateResult {
@@ -67,6 +68,15 @@ Future<ComicUpdateResult> updateComic(
       LocalFavoritesManager().updateInfo(folder, item, false);
 
       var updateTime = newInfo.findUpdateTime();
+      final previousChapters = LocalFavoritesManager().getSavedChapterBaseline(
+        folder,
+        c.id,
+        c.type,
+      );
+      final latestChapter = resolveLatestChapter(
+        newInfo,
+        previousChapterIds: previousChapters,
+      );
       // MangaDex used to expose the manga metadata timestamp. The bundled
       // source now exposes a chapter marker instead; migrate that value
       // without reporting a phantom update for existing favorites.
@@ -86,6 +96,10 @@ Future<ComicUpdateResult> updateComic(
             (markNewUpdates || c.lastCheckTime != null) &&
             !isMangaDexMarkerMigration,
         chapterIds: newInfo.chapters?.ids.toList(),
+        latestChapterName: latestChapter.title,
+        newChapterIds: latestChapter.addedIds.isEmpty
+            ? null
+            : latestChapter.addedIds,
       );
       return ComicUpdateResult(updated, null);
     } catch (e, s) {
@@ -384,6 +398,7 @@ Future<String> getUpdatedComicsAsJson(String folder) async {
           'author': c.author,
           'type': c.type.sourceKey,
           'updateTime': c.updateTime,
+          'latestChapter': c.latestChapterName,
           'tags': c.tags,
         },
       )

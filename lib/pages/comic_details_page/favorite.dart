@@ -7,7 +7,7 @@ class _FavoritePanel extends StatefulWidget {
     required this.isFavorite,
     required this.onFavorite,
     required this.favoriteItem,
-    this.updateTime,
+    this.updateMetadata,
   });
 
   final String cid;
@@ -23,7 +23,7 @@ class _FavoritePanel extends StatefulWidget {
 
   final FavoriteItem favoriteItem;
 
-  final String? updateTime;
+  final FavoriteUpdateMetadata? updateMetadata;
 
   @override
   State<_FavoritePanel> createState() => _FavoritePanelState();
@@ -58,7 +58,7 @@ class _FavoritePanelState extends State<_FavoritePanel>
         isFavorite: widget.isFavorite,
         onFavorite: widget.onFavorite,
         favoriteItem: widget.favoriteItem,
-        updateTime: widget.updateTime,
+        updateMetadata: widget.updateMetadata,
         comicSource: comicSource,
         hasNetwork: hasNetwork,
         localFolders: localFolders,
@@ -75,7 +75,7 @@ class _FavoriteList extends StatefulWidget {
     required this.isFavorite,
     required this.onFavorite,
     required this.favoriteItem,
-    this.updateTime,
+    this.updateMetadata,
     required this.comicSource,
     required this.hasNetwork,
     required this.localFolders,
@@ -87,7 +87,7 @@ class _FavoriteList extends StatefulWidget {
   final bool? isFavorite;
   final void Function(bool?, bool?) onFavorite;
   final FavoriteItem favoriteItem;
-  final String? updateTime;
+  final FavoriteUpdateMetadata? updateMetadata;
   final ComicSource comicSource;
   final bool hasNetwork;
   final List<String> localFolders;
@@ -106,7 +106,7 @@ class _FavoriteListState extends State<_FavoriteList> {
       cid: widget.cid,
       type: widget.type,
       favoriteItem: widget.favoriteItem,
-      updateTime: widget.updateTime,
+      updateMetadata: widget.updateMetadata,
       localFolders: widget.localFolders,
       added: widget.added,
       onFavorite: (local) {
@@ -449,7 +449,7 @@ class _LocalSection extends StatefulWidget {
     required this.cid,
     required this.type,
     required this.favoriteItem,
-    this.updateTime,
+    this.updateMetadata,
     required this.localFolders,
     required this.added,
     required this.onFavorite,
@@ -458,7 +458,7 @@ class _LocalSection extends StatefulWidget {
   final String cid;
   final ComicType type;
   final FavoriteItem favoriteItem;
-  final String? updateTime;
+  final FavoriteUpdateMetadata? updateMetadata;
   final List<String> localFolders;
   final List<String> added;
   final void Function(bool) onFavorite;
@@ -474,12 +474,53 @@ class _LocalSectionState extends State<_LocalSection> {
   @override
   void initState() {
     super.initState();
-    localFolders = widget.localFolders;
+    localFolders = List<String>.from(widget.localFolders);
     localAdded = widget.added.toSet();
+  }
+
+  void _toggleFolder(String folder, bool isAdded) {
+    final manager = LocalFavoritesManager();
+    if (isAdded) {
+      manager.deleteComicWithId(folder, widget.cid, widget.type);
+      setState(() {
+        localAdded.remove(folder);
+      });
+      widget.onFavorite(localAdded.isNotEmpty);
+    } else {
+      manager.addComicWithMetadata(
+        folder,
+        widget.favoriteItem,
+        metadata: widget.updateMetadata,
+      );
+      setState(() {
+        localAdded.add(folder);
+      });
+      widget.onFavorite(localAdded.isNotEmpty);
+    }
+    if (appdata.settings['autoCloseFavoritePanel'] ?? false) {
+      context.pop();
+    }
+  }
+
+  Widget _buildFolderRoleChip(BuildContext context, String text) {
+    return Container(
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: context.colorScheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        text,
+        style: ts.s12.copyWith(color: context.colorScheme.onSecondaryContainer),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final defaultFolder = FavoriteSettings.defaultFolder;
+    final followFolder = appdata.settings[FavoriteSettings.followFolderKey];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -495,55 +536,23 @@ class _LocalSectionState extends State<_LocalSection> {
         ),
         ...localFolders.map((folder) {
           var isAdded = localAdded.contains(folder);
+          final defaultChip = "Default".tl;
+          final followChip = "Follow Updates".tl;
 
-          return ListTile(
+          return CheckboxListTile(
+            key: ValueKey('local-fav-folder-$folder'),
+            value: isAdded,
+            onChanged: (_) => _toggleFolder(folder, isAdded),
             title: Row(
               children: [
-                Text(folder),
-                const SizedBox(width: 8),
-                if (isAdded)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: context.colorScheme.primaryContainer,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text("Added".tl, style: ts.s12),
-                  ),
+                Flexible(
+                  child: Text(folder, overflow: TextOverflow.ellipsis),
+                ),
+                if (folder == defaultFolder && folder != defaultChip)
+                  _buildFolderRoleChip(context, defaultChip),
+                if (folder == followFolder && folder != followChip)
+                  _buildFolderRoleChip(context, followChip),
               ],
-            ),
-            trailing: _HoverButton(
-              isFavorite: isAdded,
-              onTap: () {
-                if (isAdded) {
-                  LocalFavoritesManager().deleteComicWithId(
-                    folder,
-                    widget.cid,
-                    widget.type,
-                  );
-                  setState(() {
-                    localAdded.remove(folder);
-                  });
-                  widget.onFavorite(false);
-                } else {
-                  LocalFavoritesManager().addComic(
-                    folder,
-                    widget.favoriteItem,
-                    null,
-                    widget.updateTime,
-                  );
-                  setState(() {
-                    localAdded.add(folder);
-                  });
-                  widget.onFavorite(true);
-                }
-                if (appdata.settings['autoCloseFavoritePanel'] ?? false) {
-                  context.pop();
-                }
-              },
             ),
           );
         }),

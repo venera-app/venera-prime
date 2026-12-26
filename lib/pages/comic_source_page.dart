@@ -19,6 +19,7 @@ import 'package:venera/network/app_dio.dart';
 import 'package:venera/network/cookie_jar.dart';
 import 'package:venera/pages/webview.dart';
 import 'package:venera/pages/source_binding_page.dart';
+import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/atomic_file.dart';
@@ -476,8 +477,9 @@ class ComicSourcePage extends StatelessWidget {
         ? automaticUpdateKeys()
         : manager.availableUpdates.keys.toList();
     final urls = {for (final key in keys) key: manager.updateUrlFor(key)};
-    return runSourceUpdates(
-      keys: keys,
+    return DataSync.runBatched(
+      () => runSourceUpdates(
+        keys: keys,
       name: (key) => ComicSource.find(key)?.name ?? key,
       // The installer attaches cancellation once it owns the source lock.
       cancel: (_) {},
@@ -525,6 +527,7 @@ class ComicSourcePage extends StatelessWidget {
         appdata.writeImplicitData();
         App.forceRebuild();
       },
+    ),
     );
   }
 
@@ -691,7 +694,7 @@ class _BodyState extends State<_Body> {
               ),
               TextButton(
                 onPressed: () async {
-                  await ComicSourceManager().reload();
+                  await ComicSourceManager().reload(sync: true);
                   App.forceRebuild();
                 },
                 child: const Text("continue"),
@@ -706,7 +709,7 @@ class _BodyState extends State<_Body> {
     }
     context.to(
       () => _EditFilePage(source.filePath, () async {
-        await ComicSourceManager().reload();
+        await ComicSourceManager().reload(sync: true);
         setState(() {});
       }),
     );

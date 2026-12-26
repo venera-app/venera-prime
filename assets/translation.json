@@ -893,7 +893,23 @@
     "Preparing source runtime": "正在准备漫画源运行环境",
     "Loading comic sources": "正在加载漫画源",
     "Mark latest as read": "已看完最新章节",
-    "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "阅读漫画或左滑可标记已看完最新章节，仍保留追更。"
+    "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "阅读漫画或左滑可标记已看完最新章节，仍保留追更。",
+    "Default": "默认",
+    "Default Favorites": "默认收藏",
+    "Following": "追更中",
+    "Added to @folder": "已添加到 @folder",
+    "Removed from @folder": "已从 @folder 移除",
+    "Favorite button action": "点击收藏按钮行为",
+    "Open panel (pre-select default)": "打开收藏栏（默认勾选默认收藏）",
+    "Direct favorite": "直接收藏",
+    "Open all folders": "打开全部收藏夹",
+    "Default favorite folder": "默认收藏夹",
+    "Folder used when favoriting directly or pre-selected in the favorite panel": "点击直接收藏时进入的收藏夹，或打开收藏栏时默认勾选的收藏夹",
+    "Follow updates folder": "追更收藏夹",
+    "Latest chapter NEW! badge": "最新章节 NEW! 标识",
+    "Follow updates only": "仅追更漫画",
+    "All comics": "全部漫画",
+    "Select Favorite Folders": "选择收藏夹"
   },
   "zh_TW": {
     "Download Concurrency (Network)": "下載並發（網路）",
@@ -1779,6 +1795,22 @@
     "Preparing source runtime": "正在準備漫畫源執行環境",
     "Loading comic sources": "正在載入漫畫源",
     "Mark latest as read": "已看完最新章節",
-    "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "閱讀漫畫或左滑可標記已看完最新章節，仍保留追更。"
+    "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled.": "閱讀漫畫或左滑可標記已看完最新章節，仍保留追更。",
+    "Default": "預設",
+    "Default Favorites": "預設收藏",
+    "Following": "追更中",
+    "Added to @folder": "已新增至 @folder",
+    "Removed from @folder": "已從 @folder 移除",
+    "Favorite button action": "點擊收藏按鈕行為",
+    "Open panel (pre-select default)": "開啟收藏欄（預設勾選預設收藏）",
+    "Direct favorite": "直接收藏",
+    "Open all folders": "開啟全部收藏夾",
+    "Default favorite folder": "預設收藏夾",
+    "Folder used when favoriting directly or pre-selected in the favorite panel": "點擊直接收藏時進入的收藏夾，或開啟收藏欄時預設勾選的收藏夾",
+    "Follow updates folder": "追更收藏夾",
+    "Latest chapter NEW! badge": "最新章節 NEW! 標示",
+    "Follow updates only": "僅追更漫畫",
+    "All comics": "全部漫畫",
+    "Select Favorite Folders": "選擇收藏夾"
   }
 }
