@@ -370,11 +370,16 @@ class LocalManager with ChangeNotifier {
     return path_utils.canonicalize(path) == path_utils.canonicalize(otherPath);
   }
 
-  Future<String> _pickUniqueSiblingLibraryPath(String parentPath) async {
-    final base = Directory(
-      FilePath.join(parentPath, defaultLibraryFolderName),
-    );
-    if (!await base.exists()) return base.path;
+  Future<String> _pickUniqueSiblingLibraryPath(
+    String parentPath, {
+    bool skipBaseName = false,
+  }) async {
+    if (!skipBaseName) {
+      final base = Directory(
+        FilePath.join(parentPath, defaultLibraryFolderName),
+      );
+      if (!await base.exists()) return base.path;
+    }
     for (var i = 2; i <= 999; i++) {
       final candidate = Directory(
         FilePath.join(parentPath, '$defaultLibraryFolderName ($i)'),
@@ -412,11 +417,24 @@ class LocalManager with ChangeNotifier {
       }
     }
 
-    String parentForNew = selectedPath;
-    if (isDefaultNamed && !selectedPath.startsWith('android://')) {
-      parentForNew = path_utils.dirname(selectedPath);
+    final String suggestedNewPath;
+    if (isDefaultNamed && !hasContents) {
+      // Selected an empty VeneraPrime folder: use it directly without
+      // escaping the folder or creating a numbered sibling.
+      suggestedNewPath = selectedPath;
+    } else if (isDefaultNamed && selectedPath.startsWith('android://')) {
+      // SAF only grants write permission inside the selected tree, so avoid
+      // nesting an identical VeneraPrime/VeneraPrime child directory.
+      suggestedNewPath = await _pickUniqueSiblingLibraryPath(
+        selectedPath,
+        skipBaseName: true,
+      );
+    } else {
+      final parentForNew = isDefaultNamed
+          ? path_utils.dirname(selectedPath)
+          : selectedPath;
+      suggestedNewPath = await _pickUniqueSiblingLibraryPath(parentForNew);
     }
-    final suggestedNewPath = await _pickUniqueSiblingLibraryPath(parentForNew);
 
     return StorageDirectoryInspection(
       selectedPath: selectedPath,
@@ -456,6 +474,12 @@ class LocalManager with ChangeNotifier {
         existingPath,
       );
       path = existingPath;
+      try {
+        await refresh();
+      } catch (e, s) {
+        Log.warning('IO', 'Failed to refresh library after switching path: $e');
+        Log.error('IO', e, s);
+      }
       notifyListeners();
       return null;
     } catch (e, s) {
@@ -493,14 +517,19 @@ class LocalManager with ChangeNotifier {
   Future<_DirectoryStats> _measureDirectory(Directory root) async {
     final rootPath = root.path;
     final isSaf = rootPath.startsWith('android://');
-    // Keep unit-test IOOverrides working on the current isolate for local paths.
-    if (!isSaf && IOOverrides.current != null) {
+    // Keep custom unit-test IOOverrides working on the current isolate while
+    // still running production local paths off the UI isolate.
+    if (!isSaf && hasCustomIOOverrides) {
       return _walkDirectoryStats(rootPath);
     }
     return Isolate.run(() async {
       if (isSaf) {
         await SAFTaskWorker().init();
-        return overrideIO(() => _walkDirectoryStats(rootPath));
+        try {
+          return await overrideIO(() => _walkDirectoryStats(rootPath));
+        } finally {
+          SAFTaskWorker().dispose();
+        }
       }
       return _walkDirectoryStats(rootPath);
     });
@@ -512,7 +541,7 @@ class LocalManager with ChangeNotifier {
   }) async {
     final dirPath = dir.path;
     final isSaf = dirPath.startsWith('android://');
-    if (!isSaf && IOOverrides.current != null) {
+    if (!isSaf && hasCustomIOOverrides) {
       await dir.deleteContents(recursive: true);
       if (removeEmptyDefaultShell &&
           await dir.exists() &&
@@ -537,7 +566,11 @@ class LocalManager with ChangeNotifier {
 
       if (isSaf) {
         await SAFTaskWorker().init();
-        await overrideIO(clean);
+        try {
+          await overrideIO(clean);
+        } finally {
+          SAFTaskWorker().dispose();
+        }
       } else {
         await clean();
       }
@@ -569,6 +602,7 @@ class LocalManager with ChangeNotifier {
     String newPath, {
     String? confirmedUnavailablePath,
     bool createdTargetDirectory = false,
+    bool createTargetIfMissing = false,
     CopyProgressCallback? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -578,15 +612,16 @@ class LocalManager with ChangeNotifier {
       );
     }
     var newDir = Directory(newPath);
-    if (!await newDir.exists()) {
-      return const StorageMigrationResult(error: "Directory does not exist");
-    }
     final sourcePath = path_utils.canonicalize(path);
     final destinationPath = path_utils.canonicalize(newPath);
     if (sourcePath == destinationPath) {
       return StorageMigrationResult(finalPath: newPath, switched: true);
     }
     if (downloadingTasks.isNotEmpty) {
+      if (createdTargetDirectory &&
+          !path_utils.isWithin(sourcePath, destinationPath)) {
+        await _rollbackTargetDirectory(newDir, createdTargetDirectory: true);
+      }
       return StorageMigrationResult(
         error:
             'Please finish or cancel downloads before changing the storage path'
@@ -598,6 +633,14 @@ class LocalManager with ChangeNotifier {
         error: "New storage path cannot be inside the current storage path",
       );
     }
+    var ownsTargetDir = createdTargetDirectory;
+    if (!await newDir.exists()) {
+      if (!createTargetIfMissing) {
+        return const StorageMigrationResult(error: "Directory does not exist");
+      }
+      await newDir.create(recursive: true);
+      ownsTargetDir = true;
+    }
     if (await _hasUserContents(newDir)) {
       return const StorageMigrationResult(error: "Directory is not empty");
     }
@@ -606,12 +649,15 @@ class LocalManager with ChangeNotifier {
       final oldDirectory = directory;
       final migrate = await oldDirectory.exists();
       if (!migrate && confirmedUnavailablePath != oldDirectory.path) {
+        if (ownsTargetDir) {
+          await _rollbackTargetDirectory(newDir, createdTargetDirectory: true);
+        }
         return const StorageMigrationResult(error: 'Directory does not exist');
       }
       if (isCancelled?.call() == true) {
         await _rollbackTargetDirectory(
           newDir,
-          createdTargetDirectory: createdTargetDirectory,
+          createdTargetDirectory: ownsTargetDir,
         );
         return StorageMigrationResult(error: 'Migration cancelled'.tl);
       }
@@ -630,7 +676,7 @@ class LocalManager with ChangeNotifier {
               actualStats.bytes != expectedStats.bytes) {
             await _rollbackTargetDirectory(
               newDir,
-              createdTargetDirectory: createdTargetDirectory,
+              createdTargetDirectory: ownsTargetDir,
             );
             return StorageMigrationResult(
               error:
@@ -641,14 +687,14 @@ class LocalManager with ChangeNotifier {
       } on CopyCancelledException {
         await _rollbackTargetDirectory(
           newDir,
-          createdTargetDirectory: createdTargetDirectory,
+          createdTargetDirectory: ownsTargetDir,
         );
         return StorageMigrationResult(error: 'Migration cancelled'.tl);
       } catch (e, s) {
         Log.error("IO", e, s);
         await _rollbackTargetDirectory(
           newDir,
-          createdTargetDirectory: createdTargetDirectory,
+          createdTargetDirectory: ownsTargetDir,
         );
         return StorageMigrationResult(
           error:

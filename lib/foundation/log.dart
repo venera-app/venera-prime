@@ -231,10 +231,14 @@ class Log {
     _pendingErrorBytes = 0;
     final next = _ioChain.then((_) async {
       if (file != null && chunk.isNotEmpty) {
-        await _writeBatch(file, rotated, chunk);
+        try {
+          await _writeBatch(file, rotated, chunk);
+        } catch (_) {}
       }
       if (errFile != null && errChunk.isNotEmpty) {
-        await _writeErrorBatch(errFile, errRotated, errChunk);
+        try {
+          await _writeErrorBatch(errFile, errRotated, errChunk);
+        } catch (_) {}
       }
     });
     _ioChain = next.catchError((_) {});
@@ -371,8 +375,8 @@ class Log {
     _rotatedFileBytes = 0;
     _currentErrorFileBytes = 0;
     _rotatedErrorFileBytes = 0;
-    _bytesInitialized = true;
-    _errorBytesInitialized = true;
+    _bytesInitialized = false;
+    _errorBytesInitialized = false;
     _sessionInfoCount = 0;
     _sessionWarningCount = 0;
     _sessionErrorCount = 0;
@@ -392,6 +396,12 @@ class Log {
           }
         } catch (_) {}
       }
+      _currentFileBytes = 0;
+      _rotatedFileBytes = 0;
+      _currentErrorFileBytes = 0;
+      _rotatedErrorFileBytes = 0;
+      _bytesInitialized = false;
+      _errorBytesInitialized = false;
     });
     _ioChain = next.catchError((_) {});
   }

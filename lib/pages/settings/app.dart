@@ -228,21 +228,20 @@ class _AppSettingsState extends State<AppSettings> {
       migrateFiles = moveChoice == 'migrate';
     }
 
-    final targetDir = Directory(targetPath);
-    var createdTargetDir = false;
-    try {
-      if (!await targetDir.exists()) {
-        await targetDir.create(recursive: true);
-        createdTargetDir = true;
-      }
-    } catch (error) {
-      if (context.mounted) {
-        context.showMessage(message: error.toString());
-      }
-      return;
-    }
-
     if (!migrateFiles) {
+      final targetDir = Directory(targetPath);
+      var createdTargetDir = false;
+      try {
+        if (!await targetDir.exists()) {
+          await targetDir.create(recursive: true);
+          createdTargetDir = true;
+        }
+      } catch (error) {
+        if (context.mounted) {
+          context.showMessage(message: error.toString());
+        }
+        return;
+      }
       final err = await ImportComic.withLibraryLock(
         () => LocalManager().switchToExistingLibrary(targetPath),
       );
@@ -274,12 +273,13 @@ class _AppSettingsState extends State<AppSettings> {
           : null,
       message: "Set New Storage Path".tl,
     );
+    String? cleanupWarning;
     try {
       final res = await ImportComic.withLibraryLock(
         () => LocalManager().migrateStoragePath(
           targetPath,
           confirmedUnavailablePath: missing,
-          createdTargetDirectory: createdTargetDir,
+          createTargetIfMissing: true,
           isCancelled: () => cancelled,
           onProgress: (completedFiles, totalFiles, completedBytes, totalBytes) {
             if (totalFiles > 0) {
@@ -292,23 +292,10 @@ class _AppSettingsState extends State<AppSettings> {
         ),
       );
       if (!res.isSuccess) loadingDialog.fail(res.error!);
-      if (!context.mounted) return;
-      context.showMessage(message: res.error ?? "Path set successfully".tl);
-      if (res.switched) setState(() {});
-      if (res.cleanupWarning != null) {
-        await showDialog<void>(
-          context: App.rootContext,
-          builder: (ctx) => AlertDialog(
-            title: Text('Old folder cleanup failed'.tl),
-            content: SelectableText(res.cleanupWarning!),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text('Close'.tl),
-              ),
-            ],
-          ),
-        );
+      cleanupWarning = res.cleanupWarning;
+      if (context.mounted) {
+        context.showMessage(message: res.error ?? "Path set successfully".tl);
+        if (res.switched) setState(() {});
       }
     } catch (error) {
       loadingDialog.fail(error);
@@ -317,6 +304,21 @@ class _AppSettingsState extends State<AppSettings> {
       }
     } finally {
       loadingDialog.close();
+    }
+    if (cleanupWarning != null && App.rootContext.mounted) {
+      await showDialog<void>(
+        context: App.rootContext,
+        builder: (ctx) => AlertDialog(
+          title: Text('Old folder cleanup failed'.tl),
+          content: SelectableText(cleanupWarning!),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Close'.tl),
+            ),
+          ],
+        ),
+      );
     }
   }
 

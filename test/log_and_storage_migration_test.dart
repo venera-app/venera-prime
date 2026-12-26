@@ -80,6 +80,16 @@ void main() {
           nested.suggestedNewPath,
           '${parent.path}/${LocalManager.defaultLibraryFolderName} (2)',
         );
+
+        final emptyDefault = await Directory(
+          '${root.path}/${LocalManager.defaultLibraryFolderName}',
+        ).create();
+        final emptyDefaultInspect = await manager.inspectStorageTarget(
+          emptyDefault.path,
+        );
+        expect(emptyDefaultInspect.isSelectedNamedDefault, isTrue);
+        expect(emptyDefaultInspect.hasUserContents, isFalse);
+        expect(emptyDefaultInspect.suggestedNewPath, emptyDefault.path);
       } finally {
         manager.close();
         await root.delete(recursive: true);

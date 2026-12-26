@@ -1,7 +1,15 @@
 part of 'settings_page.dart';
 
 Future<void> showErrorLogDialog(BuildContext context) async {
-  final text = await Log.readErrorLogTail();
+  String text;
+  try {
+    text = await Log.readErrorLogTail();
+  } catch (e) {
+    if (context.mounted) {
+      context.showMessage(message: e.toString());
+    }
+    return;
+  }
   if (!context.mounted) return;
   await showDialog<void>(
     context: context,
