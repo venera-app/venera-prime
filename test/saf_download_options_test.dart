@@ -22,6 +22,12 @@ void main() {
       expect(defaults['safDownloadMode'], 'direct');
       expect(defaults['safDirectWriteThreads'], expectedThreads);
       expect(defaults['safCopyThreads'], expectedThreads);
+      appdata.settings['maxConcurrentDownloads'] = 0;
+      expect(LocalManager().maxConcurrentDownloads, 1);
+      appdata.settings['maxConcurrentDownloads'] = 12;
+      expect(LocalManager().maxConcurrentDownloads, 6);
+      appdata.settings['maxConcurrentDownloads'] = 5;
+      expect(LocalManager().maxConcurrentDownloads, 5);
     });
 
     test('copyDirectoryToSafNative forwards clamped concurrency 1..8', () async {

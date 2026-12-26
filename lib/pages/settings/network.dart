@@ -32,8 +32,8 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           title: "Max Concurrent Downloads".tl,
           settingsIndex: 'maxConcurrentDownloads',
           interval: 1,
-          min: 0,
-          max: 16,
+          min: 1,
+          max: 6,
           onChanged: () => LocalManager().scheduleDownloads(),
         ).toSliver(),
         _SliderSetting(
@@ -47,9 +47,9 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           SelectSetting(
             title: "External Storage (SAF) Download Mode".tl,
             settingKey: 'safDownloadMode',
-            optionTranslation: const {
-              'direct': 'Direct Write (Default)',
-              'staging': 'Cache First, Batch Copy (Faster)',
+            optionTranslation: {
+              'direct': 'Direct Write (Default)'.tl,
+              'staging': 'Cache First, Batch Copy (Faster)'.tl,
             },
             help:
                 "Direct Write saves pages straight to the external folder. Cache First writes to app cache and copies in batches, which is faster on Android SAF."

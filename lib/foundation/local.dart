@@ -1610,8 +1610,7 @@ class LocalManager with ChangeNotifier {
   int get maxConcurrentDownloads {
     final value = appdata.settings['maxConcurrentDownloads'];
     if (value is! num || !value.isFinite) return 5;
-    final parsed = value.toInt();
-    return parsed < 0 ? 0 : parsed;
+    return value.toInt().clamp(1, 6);
   }
 
   bool isDownloading(String id, ComicType type) {

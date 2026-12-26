@@ -410,7 +410,7 @@ class _SliderSetting extends StatefulWidget {
 class _SliderSettingState extends State<_SliderSetting> {
   @override
   Widget build(BuildContext context) {
-    var value =
+    final rawValue =
         (widget.comicId != null
                 ? appdata.settings.getReaderSetting(
                     widget.comicId!,
@@ -421,6 +421,7 @@ class _SliderSettingState extends State<_SliderSetting> {
                 ? appdata.settings.getDeviceReaderSetting(widget.settingsIndex)
                 : appdata.settings[widget.settingsIndex])
             .toDouble();
+    final value = rawValue.clamp(widget.min, widget.max).toDouble();
     return ListTile(
       title: Text(widget.title, softWrap: true, maxLines: 2),
       trailing: Text(value.toString(), style: ts.s12),
