@@ -334,16 +334,18 @@ class DataSync with ChangeNotifier {
         if (!allowOverwriteNewer &&
             maxRemoteVersion != null &&
             maxRemoteVersion > previousVersion) {
-          final msg =
-              '${remoteNewerPrefix}v$maxRemoteVersion > local v$previousVersion';
+          final detail = 'v$maxRemoteVersion > local v$previousVersion';
+          final msg = '$remoteNewerPrefix$detail';
           Log.warning(
             'Upload Data',
             'Blocked upload because remote backup is newer ($msg).',
           );
           if (force) {
-            _lastError = msg;
+            task.update(message: 'Remote backup is newer ($detail)');
             return Res.error(msg);
           }
+          _lastError =
+              'Remote backup is newer ($detail). Download first or upload manually.';
           return const Res(true);
         }
         uploadingVersion = nextBackupVersion(

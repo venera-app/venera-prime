@@ -580,10 +580,14 @@ class _SyncDataWidgetState extends State<_SyncDataWidget>
                   InkWell(
                     borderRadius: BorderRadius.circular(16),
                     onTap: () {
+                      final message = DataSync()
+                          .lastError!
+                          .replaceFirst(DataSync.remoteNewerPrefix, '')
+                          .trim();
                       showDialogMessage(
                         App.rootContext,
                         "Error".tl,
-                        DataSync().lastError!,
+                        message,
                       );
                     },
                     child: Container(
