@@ -51,7 +51,10 @@ class _SearchPageState extends State<SearchPage> {
 
   bool canAggregate() {
     if (!subset || chosen.isNotEmpty) return true;
-    context.showMessage(message: 'Select at least one search source'.tl);
+    context.showMessage(
+      message: 'Select at least one search source'.tl,
+      bottomPadding: 48,
+    );
     return false;
   }
 

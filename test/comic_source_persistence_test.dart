@@ -12,7 +12,10 @@ class _Sync extends Fake implements DataSync {
   int uploads = 0;
 
   @override
-  Future<Res<bool>> uploadData({bool force = false}) async {
+  Future<Res<bool>> uploadData({
+    bool force = false,
+    bool allowOverwriteNewer = false,
+  }) async {
     uploads++;
     return const Res(true);
   }

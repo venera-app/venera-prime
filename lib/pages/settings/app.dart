@@ -495,17 +495,159 @@ class _AppSettingsState extends State<AppSettings> {
     if (!mounted || config == null) {
       return;
     }
-    await _applyWebdavQrConfig(config);
-    context.showMessage(message: "WebDAV configuration imported.".tl);
+    await _applyWebdavQrConfig(config, enableAutoSync: false);
     setState(() {});
+    if (!mounted) return;
+    await _promptAndSyncWebdavAfterQr(context, config);
   }
 
-  Future<void> _applyWebdavQrConfig(_WebdavQrConfig config) async {
+  Future<void> _applyWebdavQrConfig(
+    _WebdavQrConfig config, {
+    required bool enableAutoSync,
+  }) async {
     appdata.settings['webdav'] = [config.url, config.user, config.pass];
     appdata.settings['disableSyncFields'] = config.disableSync;
-    appdata.implicitData['webdavAutoSync'] = config.autoSync;
+    appdata.implicitData['webdavAutoSync'] = enableAutoSync && config.autoSync;
     appdata.writeImplicitData();
     await appdata.saveData(false);
+  }
+}
+
+Future<String?> _confirmOverwriteNewerRemote(
+  BuildContext context,
+  String message,
+) {
+  final detail = message.replaceFirst(DataSync.remoteNewerPrefix, '').trim();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text("Remote backup is newer".tl),
+      content: Text(
+        "A newer backup already exists on WebDAV (@detail).\n\nUploading now will advance the version and may prune today's previous backup. Download first to stay safe, or confirm overwrite."
+            .tlParams({'detail': detail}),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: Text("Cancel".tl),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, 'upload'),
+          child: Text("Upload anyway".tl),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, 'download'),
+          child: Text("Download".tl),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<String?> _showWebdavPostScanDialog(
+  BuildContext context,
+  String url,
+) {
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text("WebDAV configuration imported".tl),
+      content: Text(
+        "WebDAV URL:\n@url\n\nChoose whether to upload local data, download remote data, or skip syncing for now."
+            .tlParams({'url': url}),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, 'skip'),
+          child: Text("Skip".tl),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, 'upload'),
+          child: Text("Upload".tl),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, 'download'),
+          child: Text("Download".tl),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<bool> _promptAndSyncWebdavAfterQr(
+  BuildContext context,
+  _WebdavQrConfig config,
+) async {
+  final action = await _showWebdavPostScanDialog(context, config.url);
+  if (!context.mounted) return false;
+  if (action == null || action == 'skip') {
+    appdata.implicitData['webdavAutoSync'] = false;
+    appdata.writeImplicitData();
+    context.showMessage(
+      message:
+          "WebDAV configuration imported (auto-sync paused to prevent overwriting remote backups)."
+              .tl,
+    );
+    return true;
+  }
+  final sync = DataSync();
+  var chosen = action;
+  var allowOverwrite = false;
+  while (true) {
+    final loading = showLoadingDialog(
+      App.rootContext,
+      message: (chosen == 'upload' ? 'Uploading data...' : 'Downloading data...')
+          .tl,
+      trackTask: false,
+    );
+    Res<bool> res;
+    try {
+      res = chosen == 'upload'
+          ? await sync.uploadData(
+              force: true,
+              allowOverwriteNewer: allowOverwrite,
+            )
+          : await sync.downloadData();
+    } catch (e) {
+      loading.close();
+      if (context.mounted) {
+        context.showMessage(message: e.toString());
+      }
+      return false;
+    }
+    loading.close();
+    if (!context.mounted) return false;
+    if (res.error &&
+        chosen == 'upload' &&
+        DataSync.isRemoteNewerError(res.errorMessage)) {
+      final decision = await _confirmOverwriteNewerRemote(
+        context,
+        res.errorMessage!,
+      );
+      if (!context.mounted) return false;
+      if (decision == 'download') {
+        chosen = 'download';
+        continue;
+      }
+      if (decision == 'upload') {
+        allowOverwrite = true;
+        continue;
+      }
+      return false;
+    }
+    if (res.error) {
+      context.showMessage(message: res.errorMessage ?? "Sync failed".tl);
+      return false;
+    }
+    if (config.autoSync) {
+      appdata.implicitData['webdavAutoSync'] = true;
+      appdata.writeImplicitData();
+    }
+    context.showMessage(
+      message: (chosen == 'upload' ? 'Upload completed' : 'Download completed')
+          .tl,
+    );
+    return true;
   }
 }
 
@@ -993,9 +1135,18 @@ class _WebdavSettingState extends State<_WebdavSetting> {
       user = config.user;
       pass = config.pass;
       disableSync = config.disableSync;
-      autoSync = config.autoSync;
+      autoSync = false;
     });
-    context.showMessage(message: "WebDAV configuration imported.".tl);
+    appdata.settings['webdav'] = [config.url, config.user, config.pass];
+    appdata.settings['disableSyncFields'] = config.disableSync;
+    appdata.implicitData['webdavAutoSync'] = false;
+    appdata.writeImplicitData();
+    await appdata.saveData(false);
+    if (!mounted) return;
+    final shouldClose = await _promptAndSyncWebdavAfterQr(context, config);
+    if (shouldClose && mounted) {
+      App.rootPop();
+    }
   }
 
   @override
@@ -1205,6 +1356,14 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                         return;
                       }
 
+                      void restoreOldConfig() {
+                        appdata.settings['webdav'] = oldConfig;
+                        appdata.settings['disableSyncFields'] = oldDisableSync;
+                        appdata.implicitData['webdavAutoSync'] = oldAutoSync;
+                        appdata.writeImplicitData();
+                        appdata.saveData(false);
+                      }
+
                       appdata.settings['webdav'] = [url.trim(), user, pass];
                       appdata.settings['disableSyncFields'] = disableSync;
                       appdata.implicitData['webdavAutoSync'] = autoSync;
@@ -1216,16 +1375,49 @@ class _WebdavSettingState extends State<_WebdavSetting> {
                       var testResult = upload
                           ? await sync.uploadData(force: true)
                           : await sync.downloadData();
-                      if (!mounted) return;
+                      if (!mounted) {
+                        restoreOldConfig();
+                        return;
+                      }
+                      if (testResult.error &&
+                          upload &&
+                          DataSync.isRemoteNewerError(
+                            testResult.errorMessage,
+                          )) {
+                        final decision = await _confirmOverwriteNewerRemote(
+                          context,
+                          testResult.errorMessage!,
+                        );
+                        if (!mounted) {
+                          restoreOldConfig();
+                          return;
+                        }
+                        if (decision == 'download') {
+                          testResult = await sync.downloadData();
+                        } else if (decision == 'upload') {
+                          testResult = await sync.uploadData(
+                            force: true,
+                            allowOverwriteNewer: true,
+                          );
+                        } else {
+                          restoreOldConfig();
+                          setState(() {
+                            isTesting = false;
+                          });
+                          return;
+                        }
+                      }
+                      if (!mounted) {
+                        if (testResult.error) {
+                          restoreOldConfig();
+                        }
+                        return;
+                      }
                       if (testResult.error) {
                         setState(() {
                           isTesting = false;
                         });
-                        appdata.settings['webdav'] = oldConfig;
-                        appdata.settings['disableSyncFields'] = oldDisableSync;
-                        appdata.implicitData['webdavAutoSync'] = oldAutoSync;
-                        appdata.writeImplicitData();
-                        appdata.saveData(false);
+                        restoreOldConfig();
                         context.showMessage(message: testResult.errorMessage!);
                         context.showMessage(message: "Saved Failed".tl);
                       } else {

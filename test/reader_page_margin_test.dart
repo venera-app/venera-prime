@@ -28,7 +28,10 @@ class _NoDataSync extends Fake implements DataSync {
   void onDataChanged() {}
 
   @override
-  Future<Res<bool>> uploadData({bool force = false}) async => const Res(true);
+  Future<Res<bool>> uploadData({
+    bool force = false,
+    bool allowOverwriteNewer = false,
+  }) async => const Res(true);
 }
 
 Future<void> settle(WidgetTester tester) async {
