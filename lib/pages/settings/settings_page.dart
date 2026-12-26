@@ -21,6 +21,7 @@ import 'package:venera/foundation/theme_colors.dart';
 import 'package:venera/pages/settings/theme_color_dialog.dart';
 import 'package:venera/foundation/cache_manager.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/download_debug_stats.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/js_engine.dart';
 import 'package:venera/foundation/local.dart';

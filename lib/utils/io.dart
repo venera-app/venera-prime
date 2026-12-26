@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:flutter_saf/flutter_saf.dart';
@@ -229,17 +228,17 @@ class CopyCancelledException implements Exception {
 
 const _safMetadataChannel = MethodChannel('flutter_saf/metadata');
 
-@visibleForTesting
 Future<void> copyDirectoryToSafNative(
   String srcPath,
   String dstPath, {
   CopyProgressCallback? onProgress,
   bool Function()? isCancelled,
+  int concurrency = 6,
 }) async {
   final opId = await _safMetadataChannel.invokeMethod<String>('startCopyToSaf', {
     'src': srcPath,
     'dst': dstPath,
-    'concurrency': 6,
+    'concurrency': concurrency.clamp(1, 8),
   });
   if (opId == null) {
     throw StateError('Failed to start SAF directory copy');
@@ -275,7 +274,7 @@ Future<void> copyDirectoryToSafNative(
       }
       return;
     }
-    await Future<void>.delayed(const Duration(milliseconds: 150));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
   }
 }
 

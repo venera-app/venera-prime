@@ -338,9 +338,19 @@ class AndroidDirectory extends _Document implements Directory {
 
   /// Write a page known to be absent in the chapter listing. Existing pages
   /// and failed-page replacements use the regular file path instead.
-  Future<void> writeNewPage(String name, Uint8List bytes) async {
+  Future<void> writeNewPage(
+    String name,
+    Uint8List bytes, {
+    int? concurrency,
+  }) async {
     await const MethodChannel('flutter_saf/metadata').invokeMethod<void>(
-      'writeNewPage', {'parent': _descriptor, 'name': name, 'bytes': bytes},
+      'writeNewPage',
+      {
+        'parent': _descriptor,
+        'name': name,
+        'bytes': bytes,
+        if (concurrency != null) 'concurrency': concurrency,
+      },
     );
   }
 

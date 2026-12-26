@@ -334,6 +334,9 @@ class Appdata with Init {
     "webdav",
     "disableSyncFields",
     "deviceId",
+    "safDownloadMode",
+    "safDirectWriteThreads",
+    "safCopyThreads",
     "rememberReaderOrientation",
     "rememberReaderOrientationPerComic",
     ReaderOrientationBehavior.settingKey,
@@ -609,6 +612,9 @@ class Settings with ChangeNotifier {
     notifyListeners();
   }
 
+  static int get defaultHalfCpuThreads =>
+      (Platform.numberOfProcessors ~/ 2).clamp(1, 8);
+
   final _data = defaultData();
 
   static Map<String, dynamic> defaultData() => <String, dynamic>{
@@ -657,6 +663,9 @@ class Settings with ChangeNotifier {
     'logNetworkInfo': true,
     'maxConcurrentDownloads': 5,
     'chapterPrefetchWindow': 1,
+    'safDownloadMode': 'direct', // direct, staging
+    'safDirectWriteThreads': defaultHalfCpuThreads,
+    'safCopyThreads': defaultHalfCpuThreads,
     'enableLongPressToZoom': true,
     'longPressZoomPosition': "press", // press, center
     'checkUpdateOnStart': true,

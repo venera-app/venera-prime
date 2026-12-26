@@ -43,6 +43,34 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           min: 1,
           max: 2,
         ).toSliver(),
+        if (App.isAndroid) ...[
+          SelectSetting(
+            title: "External Storage (SAF) Download Mode".tl,
+            settingKey: 'safDownloadMode',
+            optionTranslation: const {
+              'direct': 'Direct Write (Default)',
+              'staging': 'Cache First, Batch Copy (Faster)',
+            },
+            help:
+                "Direct Write saves pages straight to the external folder. Cache First writes to app cache and copies in batches, which is faster on Android SAF."
+                    .tl,
+            onChanged: () => setState(() {}),
+          ).toSliver(),
+          _SliderSetting(
+            title: "SAF Direct Write Concurrency".tl,
+            settingsIndex: 'safDirectWriteThreads',
+            interval: 1,
+            min: 1,
+            max: 8,
+          ).toSliver(),
+          _SliderSetting(
+            title: "SAF Batch Copy Threads".tl,
+            settingsIndex: 'safCopyThreads',
+            interval: 1,
+            min: 1,
+            max: 8,
+          ).toSliver(),
+        ],
       ],
     );
   }

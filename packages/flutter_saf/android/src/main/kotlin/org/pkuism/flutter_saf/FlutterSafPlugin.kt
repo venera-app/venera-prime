@@ -25,6 +25,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -40,8 +43,30 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
   private lateinit var channel : MethodChannel
   private lateinit var metadataChannel: MethodChannel
   private lateinit var fileMgr : SAFPathWrapper
-  private val pageWriters = Executors.newFixedThreadPool(4)
+  private var currentPageWriterConcurrency = 4
+  private val pageWriters = ThreadPoolExecutor(
+    4,
+    4,
+    30L,
+    TimeUnit.SECONDS,
+    LinkedBlockingQueue()
+  ).apply { allowCoreThreadTimeOut(true) }
   private lateinit var result: Result
+
+  @Synchronized
+  private fun updatePageWriterConcurrency(requested: Int?) {
+    if (requested == null) return
+    val target = requested.coerceIn(1, 8)
+    if (target == currentPageWriterConcurrency) return
+    if (target > currentPageWriterConcurrency) {
+      pageWriters.maximumPoolSize = target
+      pageWriters.corePoolSize = target
+    } else {
+      pageWriters.corePoolSize = target
+      pageWriters.maximumPoolSize = target
+    }
+    currentPageWriterConcurrency = target
+  }
   private lateinit var myActivity: Activity
 
   private val CODE_AUTHORIZE_NEW_DIR = 0x8000
@@ -56,11 +81,14 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
       io.flutter.plugin.common.StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue())
     metadataChannel.setMethodCallHandler { call, reply ->
       when (call.method) {
-        "writeNewPage" -> pageWriters.execute {
-          try {
-            fileMgr.writeNewPage(call.argument<Int>("parent")!!, call.argument<String>("name")!!, call.argument<ByteArray>("bytes")!!)
-            reply.success(null)
-          } catch (e: Exception) { reply.error("page_write_failed", e.message, null) }
+        "writeNewPage" -> {
+          updatePageWriterConcurrency(call.argument<Number>("concurrency")?.toInt())
+          pageWriters.execute {
+            try {
+              fileMgr.writeNewPage(call.argument<Int>("parent")!!, call.argument<String>("name")!!, call.argument<ByteArray>("bytes")!!)
+              reply.success(null)
+            } catch (e: Exception) { reply.error("page_write_failed", e.message, null) }
+          }
         }
         "fileSizes" -> try {
           reply.success(fileMgr.fileSizes(call.arguments as String))
@@ -337,7 +365,7 @@ class SAFPathWrapper(private val myContext: Context) {
         for ((parentRel, name) in dirsToCreate) {
           if (job.cancelled.get()) return@Thread
           val parentUri = dirUris[parentRel]!!
-          val created = createDir(parentUri, name)
+          val created = child(parentUri, name) ?: createDir(parentUri, name)
             ?: throw IOException("Failed to create directory: $name")
           val childRel = if (parentRel.isEmpty()) name else "$parentRel/$name"
           dirUris[childRel] = created
