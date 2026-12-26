@@ -354,14 +354,16 @@ class _AppSettingsState extends State<AppSettings> {
             final cacheFile = File(
               FilePath.join(App.cachePath, 'import_data_temp'),
             );
-            var skippedSources = <String>[];
+            var importResult = const ImportAppDataResult();
+            var importedVenera = false;
             try {
               await file.saveTo(cacheFile.path);
               if (file.name.endsWith('picadata')) {
                 await importPicaData(cacheFile);
               } else {
-                skippedSources = await ImportComic.withLibraryLock(
-                  () => importAppData(cacheFile),
+                importedVenera = true;
+                importResult = await ImportComic.withLibraryLock(
+                  () => importAppDataWithReport(cacheFile),
                 );
               }
             } catch (error, stack) {
@@ -375,17 +377,51 @@ class _AppSettingsState extends State<AppSettings> {
               controller.close();
               App.forceRebuild();
             }
-            if (skippedSources.isNotEmpty) {
+            if (importedVenera &&
+                (importResult.settingsReport != null ||
+                    importResult.skippedSources.isNotEmpty)) {
+              final report = importResult.settingsReport;
+              final lines = <String>[];
+              if (report != null) {
+                lines.add(
+                  'Restored settings: @count'.tlParams({
+                    'count': report.restoredCount,
+                  }),
+                );
+                if (report.preservedFields.isNotEmpty) {
+                  lines.add(
+                    'Preserved local fields: @fields'.tlParams({
+                      'fields': report.preservedFields.join(', '),
+                    }),
+                  );
+                }
+                if (report.discardedFields.isNotEmpty) {
+                  lines.add(
+                    'Discarded invalid fields: @fields'.tlParams({
+                      'fields': report.discardedFields.join(', '),
+                    }),
+                  );
+                }
+              }
+              if (importResult.skippedSources.isNotEmpty) {
+                lines.add(
+                  'Skipped empty source scripts: @files'.tlParams({
+                    'files': importResult.skippedSources.join('\n'),
+                  }),
+                );
+              }
               await showDialog<void>(
                 context: App.rootContext,
                 builder: (context) => AlertDialog(
-                  title: Text('Import completed with warnings'.tl),
-                  scrollable: true,
-                  content: SelectableText(
-                    'Skipped empty source scripts: @files'.tlParams({
-                      'files': skippedSources.join('\n'),
-                    }),
+                  title: Text(
+                    (importResult.skippedSources.isNotEmpty ||
+                                (report?.discardedFields.isNotEmpty ?? false)
+                            ? 'Import completed with warnings'
+                            : 'Import completed')
+                        .tl,
                   ),
+                  scrollable: true,
+                  content: SelectableText(lines.join('\n\n')),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.of(context).pop(),

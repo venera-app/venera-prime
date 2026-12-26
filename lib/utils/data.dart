@@ -164,8 +164,27 @@ Future<File> exportAppData([
   return cacheFile;
 }
 
+class ImportAppDataResult {
+  const ImportAppDataResult({
+    this.skippedSources = const [],
+    this.settingsReport,
+  });
+
+  final List<String> skippedSources;
+  final SettingsRestoreReport? settingsReport;
+}
+
 /// Returns empty source scripts omitted from this restore.
 Future<List<String>> importAppData(File file, {bool sync = false}) async {
+  final result = await importAppDataWithReport(file, sync: sync);
+  return result.skippedSources;
+}
+
+/// Imports a backup and returns skipped source scripts plus restore details.
+Future<ImportAppDataResult> importAppDataWithReport(
+  File file, {
+  bool sync = false,
+}) async {
   var cacheDirPath = FilePath.join(
     App.cachePath,
     'temp_data_${DateTime.now().microsecondsSinceEpoch}',
@@ -204,16 +223,20 @@ Future<List<String>> importAppData(File file, {bool sync = false}) async {
     }
     // DataSync checks remote snapshot identity. Independent devices can have
     // equal counters with different contents, so the counter is not a gate.
-    Future<void> commitSettings() => _commitBackup(
-      cacheDir,
-      historyFile,
-      localFavoriteFile,
-      readLaterFile,
-      statisticsFile,
-      appdataFile,
-      restoreWebdav: !sync,
-      skippedSources: skippedSources,
-    );
+    SettingsRestoreReport? settingsReport;
+    Future<void> commitSettings() async {
+      settingsReport = await _commitBackup(
+        cacheDir,
+        historyFile,
+        localFavoriteFile,
+        readLaterFile,
+        statisticsFile,
+        appdataFile,
+        restoreWebdav: !sync,
+        manualRestore: !sync,
+        skippedSources: skippedSources,
+      );
+    }
     if (sync) {
       await commitSettings();
     } else {
@@ -222,7 +245,10 @@ Future<List<String>> importAppData(File file, {bool sync = false}) async {
     for (final name in skippedSources) {
       Log.warning('Import Data', 'Skipped empty source script: $name');
     }
-    return skippedSources;
+    return ImportAppDataResult(
+      skippedSources: skippedSources,
+      settingsReport: settingsReport,
+    );
   } finally {
     await cacheDir.deleteIgnoreError(recursive: true);
   }
@@ -324,7 +350,7 @@ void _validateBackupDatabase(File file, String name) {
   }
 }
 
-Future<void> _commitBackup(
+Future<SettingsRestoreReport?> _commitBackup(
   Directory staging,
   File historyFile,
   File favoriteFile,
@@ -332,6 +358,7 @@ Future<void> _commitBackup(
   File statisticsFile,
   File appdataFile, {
   required bool restoreWebdav,
+  required bool manualRestore,
   required List<String> skippedSources,
 }) async {
   // An invalid backup script must not discard a working local copy.
@@ -390,20 +417,31 @@ Future<void> _commitBackup(
   }
 
   var cleanupRollback = false;
+  SettingsRestoreReport? report;
   try {
     closeDatabases();
     await transaction.apply();
-    appdata.syncData(
-      jsonDecode(
-        await File(FilePath.join(App.dataPath, 'appdata.json')).readAsString(),
-      ),
-      persist: false,
-      restoreWebdav: restoreWebdav,
+    final decoded = jsonDecode(
+      await File(FilePath.join(App.dataPath, 'appdata.json')).readAsString(),
     );
+    if (manualRestore) {
+      report = appdata.restoreBackupData(
+        decoded,
+        persist: false,
+        restoreWebdav: restoreWebdav,
+      );
+    } else {
+      appdata.syncData(
+        decoded,
+        persist: false,
+        restoreWebdav: restoreWebdav,
+      );
+    }
     await openDatabases();
     if (replaceSources) await ComicSourceManager().reload();
     await appdata.saveData(false);
     cleanupRollback = true;
+    return report;
   } catch (error, stack) {
     try {
       closeDatabases();

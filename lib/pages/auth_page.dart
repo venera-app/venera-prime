@@ -56,15 +56,19 @@ class _AuthPageState extends State<AuthPage> {
 
   void auth() async {
     var localAuth = LocalAuthentication();
-    var canCheckBiometrics = await localAuth.canCheckBiometrics;
-    if (!canCheckBiometrics && !await localAuth.isDeviceSupported()) {
-      widget.onSuccessfulAuth?.call();
-      return;
-    }
-    var isAuthorized = await localAuth.authenticate(
-      localizedReason: "Please authenticate to continue".tl,
-    );
-    if (isAuthorized) {
+    try {
+      var canCheckBiometrics = await localAuth.canCheckBiometrics;
+      if (!canCheckBiometrics && !await localAuth.isDeviceSupported()) {
+        widget.onSuccessfulAuth?.call();
+        return;
+      }
+      var isAuthorized = await localAuth.authenticate(
+        localizedReason: "Please authenticate to continue".tl,
+      );
+      if (isAuthorized) {
+        widget.onSuccessfulAuth?.call();
+      }
+    } on MissingPluginException {
       widget.onSuccessfulAuth?.call();
     }
   }
