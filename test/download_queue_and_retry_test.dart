@@ -112,6 +112,14 @@ void main() {
         final restored = ImagesDownloadTask.fromJson(json)!;
         expect(restored.isManuallyPaused, isTrue);
         expect(restored.plannedChapterIds, ['1', '3']);
+
+        // Persist and restore error state and message cleanly.
+        final erroredJson = Map<String, dynamic>.from(json)
+          ..['isError'] = true
+          ..['message'] = 'Error: network timeout';
+        final restoredErr = ImagesDownloadTask.fromJson(erroredJson)!;
+        expect(restoredErr.isError, isTrue);
+        expect(restoredErr.message, 'Error: network timeout');
       } finally {
         await dir.delete(recursive: true);
       }

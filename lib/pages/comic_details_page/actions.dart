@@ -173,18 +173,50 @@ abstract mixin class _ComicPageActions {
           ),
         );
         if (selected == null || selected!.isEmpty) return;
-        final added = existingTask.appendChapters(
-          selected!.map((i) => comic.chapters!.ids.elementAt(i)).toList(),
-          comicDetails: comic,
-        );
-        if (added > 0) {
-          LocalManager().scheduleDownloads();
-          App.rootContext.showMessage(
-            message: "Appended @a chapters".tlParams({'a': added}),
+        final selectedIds = selected!
+            .map((i) => comic.chapters!.ids.elementAt(i))
+            .toList();
+        if (LocalManager().downloadingTasks.contains(existingTask) &&
+            !existingTask.isCommitting) {
+          final added = existingTask.appendChapters(
+            selectedIds,
+            comicDetails: comic,
           );
-        } else {
-          App.rootContext.showMessage(message: "No new chapters selected".tl);
+          if (added > 0) {
+            LocalManager().scheduleDownloads();
+            App.rootContext.showMessage(
+              message: "Appended @a chapters".tlParams({'a': added}),
+            );
+          } else {
+            App.rootContext.showMessage(message: "No new chapters selected".tl);
+          }
+          update();
+          return;
         }
+        // The original task finished while the selection sheet was open; start
+        // a fresh download task for the remaining selected chapters.
+        final latestLocal = LocalManager().find(comic.id, comic.comicType);
+        final remainingIds = selectedIds
+            .where(
+              (id) =>
+                  latestLocal == null ||
+                  !latestLocal.downloadedChapters.contains(id),
+            )
+            .toList();
+        if (remainingIds.isEmpty) {
+          App.rootContext.showMessage(message: "No new chapters selected".tl);
+          return;
+        }
+        var task = ImagesDownloadTask(
+          source: comicSource,
+          comicId: comic.id,
+          comic: comic,
+          chapters: remainingIds,
+        );
+        LocalManager().addTask(task);
+        App.rootContext.showMessage(
+          message: "Appended @a chapters".tlParams({'a': remainingIds.length}),
+        );
         update();
         return;
       }

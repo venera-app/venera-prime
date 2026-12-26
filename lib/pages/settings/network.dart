@@ -34,6 +34,7 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           interval: 1,
           min: 0,
           max: 16,
+          onChanged: () => LocalManager().scheduleDownloads(),
         ).toSliver(),
         _SliderSetting(
           title: "Chapter Prefetch Window".tl,

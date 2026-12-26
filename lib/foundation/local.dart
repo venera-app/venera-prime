@@ -1209,7 +1209,14 @@ class LocalManager with ChangeNotifier {
   }
 
   void scheduleDownloads() {
-    if (downloadingTasks.isEmpty) return;
+    if (downloadingTasks.isEmpty) {
+      notifyListeners();
+      return;
+    }
+    if (_changingPath) {
+      notifyListeners();
+      return;
+    }
     final entries = [
       for (final task in downloadingTasks)
         DownloadQueueEntry(
@@ -1229,8 +1236,14 @@ class LocalManager with ChangeNotifier {
     notifyListeners();
   }
 
+  void _persistDownloadQueuePaused() {
+    appdata.implicitData['downloadQueuePaused'] = isDownloadQueuePaused;
+    appdata.writeImplicitData();
+  }
+
   void pauseAllDownloads() {
     isDownloadQueuePaused = true;
+    _persistDownloadQueuePaused();
     for (final task in downloadingTasks) {
       if (task.isRunning) {
         task.pause();
@@ -1240,10 +1253,33 @@ class LocalManager with ChangeNotifier {
     notifyListeners();
   }
 
-  void resumeAllDownloads() {
+  void retryAllErroredDownloads() {
+    if (_changingPath) return;
     isDownloadQueuePaused = false;
+    _persistDownloadQueuePaused();
+    for (final task in downloadingTasks.toList()) {
+      if (task.isError) {
+        task.retryAllFailures();
+      }
+    }
+    saveCurrentDownloadingTasks();
+    notifyListeners();
+  }
+
+  void resumeAllDownloads() {
+    if (_changingPath) return;
+    isDownloadQueuePaused = false;
+    _persistDownloadQueuePaused();
+    var hasRunnableNonError = false;
     for (final task in downloadingTasks) {
       task.clearManualPause();
+      if (!task.isError) {
+        hasRunnableNonError = true;
+      }
+    }
+    if (!hasRunnableNonError && downloadingTasks.any((t) => t.isError)) {
+      retryAllErroredDownloads();
+      return;
     }
     saveCurrentDownloadingTasks();
     scheduleDownloads();
@@ -1260,7 +1296,7 @@ class LocalManager with ChangeNotifier {
   /// pause. Any other running task from the same source yields (paused, not
   /// removed from the queue).
   void startTaskManually(DownloadTask task) {
-    if (!downloadingTasks.contains(task)) return;
+    if (_changingPath || !downloadingTasks.contains(task)) return;
     task.clearManualPause();
     for (final other in downloadingTasks) {
       if (!identical(other, task) &&
@@ -1324,16 +1360,18 @@ class LocalManager with ChangeNotifier {
     if (downloadingTasks.isEmpty || downloadingTasks.first == task) return;
     final index = downloadingTasks.indexOf(task);
     if (index < 0) return;
-    final otherSameSourceRunning = downloadingTasks
-        .where(
-          (other) =>
-              !identical(other, task) &&
-              other.sourceKey == task.sourceKey &&
-              other.isRunning,
-        )
-        .toList();
-    for (final other in otherSameSourceRunning) {
-      other.pause();
+    if (!isDownloadQueuePaused && !task.isBlocked && !_changingPath) {
+      final otherSameSourceRunning = downloadingTasks
+          .where(
+            (other) =>
+                !identical(other, task) &&
+                other.sourceKey == task.sourceKey &&
+                other.isRunning,
+          )
+          .toList();
+      for (final other in otherSameSourceRunning) {
+        other.pause();
+      }
     }
     downloadingTasks.removeAt(index);
     downloadingTasks.insert(0, task);
@@ -1377,6 +1415,7 @@ class LocalManager with ChangeNotifier {
   }
 
   void restoreDownloadingTasks() {
+    isDownloadQueuePaused = appdata.implicitData['downloadQueuePaused'] == true;
     var file = File(FilePath.join(App.dataPath, 'downloading_tasks.json'));
     if (file.existsSync()) {
       try {
@@ -1428,6 +1467,13 @@ class LocalManager with ChangeNotifier {
   }
 
   int addTasks(Iterable<DownloadTask> tasks) {
+    if (_changingPath) {
+      Log.warning(
+        "LocalManager",
+        "Ignored adding download tasks while storage path change is in progress.",
+      );
+      return 0;
+    }
     final additions = tasks.toSet()..removeAll(downloadingTasks);
     if (additions.isEmpty) return 0;
     downloadingTasks.addAll(additions);
@@ -1435,6 +1481,7 @@ class LocalManager with ChangeNotifier {
       task.trackBackgroundTask(queued: true);
     }
     isDownloadQueuePaused = false;
+    _persistDownloadQueuePaused();
     notifyListeners();
     saveCurrentDownloadingTasks();
     scheduleDownloads();
@@ -1497,7 +1544,7 @@ class LocalManager with ChangeNotifier {
   void batchDeleteComics(
     List<LocalComic> comics, [
     bool removeFileOnDisk = true,
-    bool removeFavoriteAndHistory = false,
+    bool removeFavoriteAndHistory = true,
   ]) {
     if (comics.isEmpty) {
       return;

@@ -93,6 +93,11 @@ class _DownloadingPageState extends State<DownloadingPage> {
     }
     final allBlockedOrPaused = tasks.isNotEmpty && runningCount == 0;
     final hasErrors = tasks.any((task) => task.isError);
+    final allErrorsOnly =
+        tasks.isNotEmpty &&
+        runningCount == 0 &&
+        !manager.isDownloadQueuePaused &&
+        tasks.every((task) => task.isError);
     return Container(
       height: 52,
       decoration: BoxDecoration(
@@ -126,7 +131,19 @@ class _DownloadingPageState extends State<DownloadingPage> {
           if (tasks.isEmpty) const Spacer(),
           if (tasks.isNotEmpty) ...[
             const SizedBox(width: 8),
-            if (manager.isDownloadQueuePaused || allBlockedOrPaused)
+            if (allErrorsOnly)
+              OutlinedButton(
+                onPressed: manager.retryAllErroredDownloads,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.refresh, size: 18),
+                    const SizedBox(width: 4),
+                    Text("Retry All".tl),
+                  ],
+                ),
+              )
+            else if (manager.isDownloadQueuePaused || allBlockedOrPaused)
               OutlinedButton(
                 onPressed: manager.resumeAllDownloads,
                 child: Row(

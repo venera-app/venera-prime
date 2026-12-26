@@ -987,7 +987,11 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
 
   @override
   Widget build(BuildContext context) {
-    extent = 24 + MediaQuery.textScalerOf(context).scale(16) * 2.8;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final queuedSubtitleExtra = queued.isEmpty
+        ? 0.0
+        : textScaler.scale(12) * 1.6;
+    extent = 24 + textScaler.scale(16) * 2.8 + queuedSubtitleExtra;
     return Scaffold(
       appBar: Appbar(
         title: Text(

@@ -359,6 +359,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   void cancel() {
     if (_cancelled || _committing) return;
     _cancelled = true;
+    _retryToken++;
     _prefetchGeneration++;
     _activeImageListRequest = null;
     _activeImageListChapterId = null;
@@ -421,6 +422,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   @override
   void pause() {
     _resumeRequested = false;
+    _retryToken++;
     _prefetchGeneration++;
     _activeImageListRequest = null;
     _activeImageListChapterId = null;
@@ -468,6 +470,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   final List<DownloadFailure> _failures = [];
 
   int _prefetchGeneration = 0;
+
+  int _retryToken = 0;
   Future<Res<List<String>>>? _activeImageListRequest;
   String? _activeImageListChapterId;
 
@@ -549,6 +553,27 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
   }
 
+  void _scheduleRetryCleanup(Future<void> Function() cleanup) {
+    final wasRunning = _isRunning;
+    if (wasRunning) {
+      pause();
+    }
+    final token = ++_retryToken;
+    unawaited(() async {
+      if (wasRunning) {
+        await settled;
+      }
+      if (_cancelled || token != _retryToken || _manualPaused) return;
+      await cleanup();
+      if (_cancelled || token != _retryToken || _manualPaused) return;
+      _isError = false;
+      _manualPaused = false;
+      await LocalManager().saveCurrentDownloadingTasks();
+      if (_cancelled || token != _retryToken || _manualPaused) return;
+      LocalManager().startTaskManually(this);
+    }());
+  }
+
   @override
   void retryFailure(DownloadFailure failure) {
     if (failure.kind == DownloadFailureKind.page &&
@@ -565,8 +590,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _removeFailureWhere((item) => item.matches(failure));
     _isError = false;
     _manualPaused = false;
-    LocalManager().saveCurrentDownloadingTasks();
-    LocalManager().startTaskManually(this);
+    _scheduleRetryCleanup(() async {});
   }
 
   void retryPage(String chapterId, int pageIndex) {
@@ -578,11 +602,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     );
     _isError = false;
     _manualPaused = false;
-    unawaited(
-      _deleteErrorMarkersForPages(chapterId, [pageIndex]).whenComplete(() {
-        LocalManager().saveCurrentDownloadingTasks();
-        LocalManager().startTaskManually(this);
-      }),
+    _scheduleRetryCleanup(
+      () => _deleteErrorMarkersForPages(chapterId, [pageIndex]),
     );
   }
 
@@ -610,11 +631,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
     _isError = false;
     _manualPaused = false;
-    unawaited(
-      _deleteErrorMarkersForPages(chapterId, failedPages).whenComplete(() {
-        LocalManager().saveCurrentDownloadingTasks();
-        LocalManager().startTaskManually(this);
-      }),
+    _scheduleRetryCleanup(
+      () => _deleteErrorMarkersForPages(chapterId, failedPages),
     );
   }
 
@@ -637,13 +655,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _refreshTotalCount();
     _isError = false;
     _manualPaused = false;
-    unawaited(() async {
+    _scheduleRetryCleanup(() async {
       for (final entry in byChapter.entries) {
         await _deleteErrorMarkersForPages(entry.key, entry.value);
       }
-      await LocalManager().saveCurrentDownloadingTasks();
-      LocalManager().startTaskManually(this);
-    }());
+    });
   }
 
   /// Appends additional chapter IDs to an existing task without interrupting
@@ -674,20 +690,40 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       _chapters = merged;
     }
 
-    final plannedSet = <String>{
-      ..._chapters!,
-      ..._plannedChapterIds,
-      ...additions,
-    };
-    if (orderedSourceIds != null && orderedSourceIds.isNotEmpty) {
-      final remaining = Set<String>.from(plannedSet);
+    if (_isRunning) {
+      // Keep the active cursor (_chapter) intact by appending newly added
+      // chapters after existing planned chapters instead of reordering before it.
+      final orderedAdditions =
+          orderedSourceIds != null && orderedSourceIds.isNotEmpty
+          ? [
+              for (final id in orderedSourceIds)
+                if (additions.contains(id)) id,
+              for (final id in additions)
+                if (!orderedSourceIds.contains(id)) id,
+            ]
+          : additions;
+      final plannedExisting = _plannedChapterIds.toSet();
       _plannedChapterIds = [
-        for (final id in orderedSourceIds)
-          if (remaining.remove(id)) id,
-        ...remaining,
+        ..._plannedChapterIds,
+        for (final id in orderedAdditions)
+          if (plannedExisting.add(id)) id,
       ];
     } else {
-      _plannedChapterIds = [..._plannedChapterIds, ...additions];
+      final plannedSet = <String>{
+        ..._chapters!,
+        ..._plannedChapterIds,
+        ...additions,
+      };
+      if (orderedSourceIds != null && orderedSourceIds.isNotEmpty) {
+        final remaining = Set<String>.from(plannedSet);
+        _plannedChapterIds = [
+          for (final id in orderedSourceIds)
+            if (remaining.remove(id)) id,
+          ...remaining,
+        ];
+      } else {
+        _plannedChapterIds = [..._plannedChapterIds, ...additions];
+      }
     }
 
     _refreshTotalCount();
@@ -1259,10 +1295,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _message = _formatDownloadProgressMessage();
     notifyListeners();
 
-    while (_chapter < _plannedChapterIds.length) {
-      final chapterId = _plannedChapterIds[_chapter];
-      _currentChapterId = chapterId;
-      _currentChapterOrder = _chapter + 1;
+    while (true) {
+      while (_chapter < _plannedChapterIds.length) {
+        final chapterId = _plannedChapterIds[_chapter];
+        _currentChapterId = chapterId;
+        _currentChapterOrder = _chapter + 1;
 
       if (_images![chapterId]?.isNotEmpty != true) {
         _message = comic!.chapters == null
@@ -1385,17 +1422,23 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       }
       _index = 0;
       _chapter++;
+      }
+
+      final verified = await _scanChapters();
+      if (!_isRunning || generation != _prefetchGeneration) return;
+      if (_chapter < _plannedChapterIds.length) {
+        // Chapters were appended while verifying on disk; download them before committing.
+        continue;
+      }
+      var completionError = _downloadCompletionError(verified);
+      if (completionError != null) {
+        _setError(completionError);
+        return;
+      }
+      _committing = true;
+      break;
     }
 
-    final verified = await _scanChapters();
-    if (!_isRunning || generation != _prefetchGeneration) return;
-    var completionError = _downloadCompletionError(verified);
-    if (completionError != null) {
-      _setError(completionError);
-      return;
-    }
-
-    _committing = true;
     try {
       await LocalManager().completeTask(this);
       await _deleteDownloadInfo();
@@ -1421,6 +1464,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _message = message;
     notifyListeners();
     stopRecorder();
+    LocalManager().saveCurrentDownloadingTasks();
+    LocalManager().scheduleDownloads();
   }
 
   @override
@@ -1441,6 +1486,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       "chapterPageCounts": _chapterPageCounts,
       "failures": _failures.map((e) => e.toJson()).toList(),
       "manualPaused": _manualPaused,
+      "isError": _isError,
+      "message": _message,
       "path": path,
       "createdDirectory": _createdDownloadDirectory,
       "owner": _ownerToken,
@@ -1526,7 +1573,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       .._totalCount = json["totalCount"] ?? 0
       .._index = json["index"] ?? 0
       .._chapter = json["chapter"] ?? 0
-      .._manualPaused = json["manualPaused"] == true;
+      .._manualPaused = json["manualPaused"] == true
+      .._isError = json["isError"] == true;
+    if (task._isError && json["message"] is String) {
+      task._message = json["message"] as String;
+    }
     task._failures.addAll(restoredFailures);
     return task;
   }
@@ -1830,6 +1881,7 @@ class ArchiveDownloadTask extends DownloadTask {
     _message = message;
     notifyListeners();
     Log.error("Download", message);
+    LocalManager().scheduleDownloads();
   }
 
   Future<void> _cleanupCreatedDirectory() async {
