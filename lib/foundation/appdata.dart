@@ -127,6 +127,7 @@ class Appdata with Init {
   bool _matchesExpectedType(Object? expected, Object? value) {
     if (expected == null || value == null) return true;
     if (expected is bool) return value is bool;
+    if (expected is int) return value is int;
     if (expected is num) return value is num;
     if (expected is String) return value is String;
     if (expected is List) return value is List;
@@ -322,7 +323,7 @@ class Appdata with Init {
 
   /// Following fields are strictly local to the current installation even on
   /// manual full backup restores.
-  static const _localOnlyFields = ['deviceId'];
+  static const _localOnlyFields = ['deviceId', 'authorizationRequired'];
 
   /// Following fields are related to device-specific data and should not be synced.
   static const _disableSync = [
@@ -355,9 +356,13 @@ class Appdata with Init {
       if (!restoreWebdav) 'webdav': settings._data['webdav'],
     };
     for (final key in _localOnlyFields) {
-      if ((currentLocalValues[key]?.toString().isNotEmpty ?? false) ||
-          data['settings'] is Map &&
-              (data['settings'] as Map).containsKey(key)) {
+      final current = currentLocalValues[key];
+      final hasCurrent = current is bool
+          ? current
+          : (current?.toString().isNotEmpty ?? false);
+      if (hasCurrent ||
+          (data['settings'] is Map &&
+              (data['settings'] as Map).containsKey(key))) {
         preserved.add(key);
       }
     }
@@ -422,10 +427,10 @@ class Appdata with Init {
           .where((value) => value.length <= 4096)
           .take(50)
           .toList();
+    } else {
+      searchHistory = [];
     }
-    if (data.containsKey('searchRecords')) {
-      _restoreSearchRecords(data['searchRecords']);
-    }
+    _restoreSearchRecords(data['searchRecords']);
     if (persist) {
       saveData();
     }
