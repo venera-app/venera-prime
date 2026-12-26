@@ -179,6 +179,7 @@ class DebugPageState extends State<DebugPage> {
       ..writeln("# Venera Prime Debug Snapshot")
       ..writeln("- Time: ${DateTime.now().toIso8601String()}")
       ..writeln("- Version: ${App.version}")
+      ..writeln("- CPU Cores: ${Platform.numberOfProcessors} (default half: ${Settings.defaultHalfCpuThreads})")
       ..writeln("- Storage Mode: ${isSaf ? 'SAF ($safMode)' : 'NATIVE'}")
       ..writeln("- Local Path: ${lm.path}")
       ..writeln("- Default Path: $_defaultPath")
@@ -396,21 +397,23 @@ class DebugPageState extends State<DebugPage> {
                   }),
                 ),
                 _kvRow(
-                  "Concurrency".tl,
-                  "Tasks @tasks · Threads @threads · Prefetch @prefetch"
+                  "Network concurrency".tl,
+                  "Comics @comics · Images/comic @images · Prefetch @prefetch"
                       .tlParams({
-                        'tasks': lm.maxConcurrentDownloads,
-                        'threads': appdata.settings['downloadThreads'],
+                        'comics': lm.maxConcurrentDownloads,
+                        'images': appdata.settings['downloadThreads'],
                         'prefetch': appdata.settings['chapterPrefetchWindow'],
                       }),
                 ),
                 if (App.isAndroid)
                   _kvRow(
-                    "SAF threads".tl,
-                    "Direct write @write · Batch copy @copy".tlParams({
-                      'write': appdata.settings['safDirectWriteThreads'],
-                      'copy': appdata.settings['safCopyThreads'],
-                    }),
+                    "SAF write concurrency".tl,
+                    "Direct write @write · Batch copy @copy (@cores CPU cores)"
+                        .tlParams({
+                          'write': appdata.settings['safDirectWriteThreads'],
+                          'copy': appdata.settings['safCopyThreads'],
+                          'cores': Platform.numberOfProcessors,
+                        }),
                   ),
               ]),
               _sectionCard("Download & SAF Performance".tl, [
