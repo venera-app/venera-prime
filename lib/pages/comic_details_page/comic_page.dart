@@ -150,6 +150,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
   @override
   void update() {
+    if (!mounted) return;
     setState(() {});
   }
 
@@ -277,6 +278,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     // Some sources may not set isFavorite reliably when multi-folder is enabled
     if (comicSource.favoriteData?.loadFolders != null && comicSource.isLogged) {
       var res = await comicSource.favoriteData!.loadFolders!(comic.id);
+      if (!mounted) return;
       if (!res.error) {
         if (res.subData is List) {
           var list = List<String>.from(res.subData);
@@ -916,9 +918,23 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
           .floor()
           .clamp(0, widget.eps.length - 1);
 
-  void stop() {
+  void stopAutoScroll() {
     timer?.cancel();
     timer = null;
+  }
+
+  double edgeVelocity(double y) {
+    final height = scroll.position.viewportDimension;
+    final edge = (height / 4).clamp(0.0, 56.0);
+    return y < edge
+        ? -9.0
+        : y > height - edge
+        ? 9.0
+        : 0.0;
+  }
+
+  void stop() {
+    stopAutoScroll();
     anchor = last = null;
     before = {};
   }
@@ -946,28 +962,22 @@ class _SelectDownloadChapterState extends State<SelectDownloadChapter> {
   }
 
   void move(double y) {
-    if (anchor == null) return;
+    if (anchor == null || !scroll.hasClients) return;
     pointer = y;
     selectRange();
-    final height = scroll.position.viewportDimension;
-    final edge = (height / 4).clamp(0.0, 56.0);
-    final velocity = y < edge
-        ? -9.0
-        : y > height - edge
-        ? 9.0
-        : 0.0;
-    timer?.cancel();
-    if (velocity == 0) return;
-    timer = Timer.periodic(const Duration(milliseconds: 16), (tick) {
-      if (!scroll.hasClients) return stop();
+    if (edgeVelocity(y) == 0) {
+      stopAutoScroll();
+      return;
+    }
+    timer ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      if (anchor == null || !scroll.hasClients) return stop();
+      final velocity = edgeVelocity(pointer);
+      if (velocity == 0) return stopAutoScroll();
       final next = (scroll.offset + velocity).clamp(
         0.0,
         scroll.position.maxScrollExtent,
       );
-      if (next == scroll.offset) {
-        tick.cancel();
-        return;
-      }
+      if (next == scroll.offset) return stopAutoScroll();
       scroll.jumpTo(next);
       selectRange();
     });

@@ -61,4 +61,43 @@ void main() {
       expect(find.text('Download (0)'), findsOneWidget);
     },
   );
+
+  testWidgets('auto-scrolls while pointer keeps jittering near edges', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SelectDownloadChapter(
+          List.generate(40, (i) => 'Chapter $i'),
+          (_) {},
+          const [],
+        ),
+      ),
+    );
+    final tiles = find.byType(CheckboxListTile);
+    final list = find.byType(ListView);
+    final start = tester.getCenter(tiles.first);
+    final bottomEdge = tester.getBottomLeft(list) + const Offset(50, -5);
+    final topEdge = tester.getTopLeft(list) + const Offset(50, 5);
+    final pos = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+
+    final drag = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 600));
+    for (var i = 0; i < 20; i++) {
+      await drag.moveTo(bottomEdge + Offset(0, i.isEven ? -1 : 1));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final scrolledDown = pos.pixels;
+    expect(scrolledDown, greaterThan(0));
+
+    for (var i = 0; i < 20; i++) {
+      await drag.moveTo(topEdge + Offset(0, i.isEven ? -1 : 1));
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(pos.pixels, lessThan(scrolledDown));
+    await drag.up();
+    await tester.pumpAndSettle();
+  });
 }
