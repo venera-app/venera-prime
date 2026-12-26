@@ -1859,6 +1859,12 @@ class LocalManager with ChangeNotifier {
         Log.error("LocalManager", "Failed to restore downloading tasks: $e");
       }
     }
+    if (appdata.settings['autoResumeDownloadsOnStartup'] == true &&
+        downloadingTasks.isNotEmpty) {
+      // Respect explicit global Pause All (isDownloadQueuePaused) and per-task
+      // manualPaused/isError states inside scheduleDownloads().
+      scheduleDownloads();
+    }
   }
 
   void addTask(DownloadTask task) => addTasks([task]);
@@ -2059,74 +2065,86 @@ class LocalManager with ChangeNotifier {
     SendPort progress,
   ) => Isolate.run(() async {
     var errors = <String>[];
-    await SAFTaskWorker().init();
-    await overrideIO(() async {
-      var completed = 0;
-      for (var path in paths) {
-        var dir = Directory(path);
-        try {
-          final target = path_utils.canonicalize(path);
-          var current = target;
-          final saf = root.startsWith('android://');
-          var safe = saf
-              ? _isSafChild(root, path)
-              : target != root && path_utils.isWithin(root, target);
-          while (safe && !saf) {
-            if (FileSystemEntity.typeSync(current, followLinks: false) ==
-                FileSystemEntityType.link) {
-              safe = false;
-              break;
+    final saf = root.startsWith('android://');
+    final needsSaf =
+        saf || paths.any((path) => path.startsWith('android://'));
+    if (needsSaf) {
+      await SAFTaskWorker().init();
+    }
+    try {
+      await overrideIO(() async {
+        var completed = 0;
+        for (var path in paths) {
+          var dir = Directory(path);
+          try {
+            final target = path_utils.canonicalize(path);
+            var current = target;
+            var safe = saf
+                ? _isSafChild(root, path)
+                : target != root && path_utils.isWithin(root, target);
+            while (safe && !saf) {
+              if (FileSystemEntity.typeSync(current, followLinks: false) ==
+                  FileSystemEntityType.link) {
+                safe = false;
+                break;
+              }
+              if (current == root) break;
+              final parent = path_utils.dirname(current);
+              if (parent == current ||
+                  (parent != root && !path_utils.isWithin(root, parent))) {
+                safe = false;
+                break;
+              }
+              current = parent;
             }
-            if (current == root) break;
-            final parent = path_utils.dirname(current);
-            if (parent == current ||
-                (parent != root && !path_utils.isWithin(root, parent))) {
-              safe = false;
-              break;
-            }
-            current = parent;
-          }
-          if (!safe) {
-            throw const FileSystemException(
-              'Refusing to delete a path outside local storage',
-            );
-          }
-          for (var attempt = 0; attempt < 3; attempt++) {
-            if (!await dir.exists()) {
-              break;
-            }
-            if (FileSystemEntity.typeSync(dir.path, followLinks: false) ==
-                FileSystemEntityType.link) {
+            if (!safe) {
               throw const FileSystemException(
-                'Refusing to delete a symbolic link',
+                'Refusing to delete a path outside local storage',
               );
             }
-            try {
-              await dir.delete(recursive: true);
-            } catch (e) {
-              if (attempt == 2) rethrow;
+            for (var attempt = 0; attempt < 3; attempt++) {
+              if (!await dir.exists()) {
+                break;
+              }
+              if (FileSystemEntity.typeSync(dir.path, followLinks: false) ==
+                  FileSystemEntityType.link) {
+                throw const FileSystemException(
+                  'Refusing to delete a symbolic link',
+                );
+              }
+              try {
+                await dir.delete(recursive: true);
+              } catch (e) {
+                if (attempt == 2) rethrow;
+              }
+              if (!await dir.exists()) {
+                break;
+              }
+              await Future.delayed(
+                Duration(milliseconds: 100 * (attempt + 1)),
+              );
             }
-            if (!await dir.exists()) {
-              break;
+            if (await dir.exists()) {
+              throw FileSystemException(
+                'Directory still exists after delete retries',
+                dir.path,
+              );
             }
-            await Future.delayed(Duration(milliseconds: 100 * (attempt + 1)));
-          }
-          if (await dir.exists()) {
-            throw FileSystemException(
-              'Directory still exists after delete retries',
-              dir.path,
+          } catch (e, s) {
+            errors.add(
+              "Failed to delete local directory ${dir.path}: "
+              "$e\n${s.toString()}",
             );
+          } finally {
+            progress.send(++completed);
           }
-        } catch (e, s) {
-          errors.add(
-            "Failed to delete local directory ${dir.path}: "
-            "$e\n${s.toString()}",
-          );
-        } finally {
-          progress.send(++completed);
         }
+      });
+    } finally {
+      if (needsSaf) {
+        SAFTaskWorker().dispose();
       }
-    });
+    }
     return errors;
   });
 

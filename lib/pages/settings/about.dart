@@ -106,16 +106,34 @@ class _AboutSettingsState extends State<AboutSettings> {
   }
 }
 
+Never _throwGithubApi403() {
+  throw StateError(
+    'GitHub API rate limit or permission error (403). Please try again later.'
+        .tl,
+  );
+}
+
 Future<LatestRelease?> checkUpdate() async {
   const url =
       "https://api.github.com/repos/venera-app/venera-prime/releases/latest";
-  final res = await AppDio().get<Map<String, dynamic>>(
-    url,
-    options: Options(
-      headers: {"Accept": "application/vnd.github+json", "cache-time": "no"},
-      responseType: ResponseType.json,
-    ),
-  );
+  final Response<Map<String, dynamic>> res;
+  try {
+    res = await AppDio().get<Map<String, dynamic>>(
+      url,
+      options: Options(
+        headers: {"Accept": "application/vnd.github+json", "cache-time": "no"},
+        responseType: ResponseType.json,
+      ),
+    );
+  } on DioException catch (e) {
+    if (e.response?.statusCode == 403) {
+      _throwGithubApi403();
+    }
+    rethrow;
+  }
+  if (res.statusCode == 403) {
+    _throwGithubApi403();
+  }
   if (res.statusCode != 200 || res.data == null) {
     throw StateError('Release request failed: ${res.statusCode}');
   }

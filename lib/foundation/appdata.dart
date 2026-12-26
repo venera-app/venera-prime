@@ -669,6 +669,7 @@ class Settings with ChangeNotifier {
     'logNetworkInfo': true,
     'maxConcurrentDownloads': 5,
     'chapterPrefetchWindow': 1,
+    'autoResumeDownloadsOnStartup': false,
     'safDownloadMode': 'direct', // direct, staging
     'safDirectWriteThreads': defaultHalfCpuThreads,
     'safCopyThreads': defaultHalfCpuThreads,

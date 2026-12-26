@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:io';
 import 'dart:isolate';
 
@@ -461,6 +462,61 @@ Future<String?> selectDirectoryIOS() async {
   return IOSDirectoryPicker.selectDirectory();
 }
 
+/// Sanitize a file name for saving/sharing into cache or user storage.
+/// Preserves a valid extension, replaces path separators and illegal characters,
+/// and caps total UTF-8 byte length so long CJK titles never exceed FS limits.
+String sanitizeSaveFileName(
+  String fileName, {
+  String fallback = 'file',
+  int maxBytes = 200,
+}) {
+  String normalizeStem(String value) {
+    var result = value.trim();
+    while (result.startsWith('.')) {
+      result = result.substring(1).trim();
+    }
+    while (result.endsWith('.')) {
+      result = result.substring(0, result.length - 1).trim();
+    }
+    if (result.isEmpty || RegExp(r'^[_.\s]+$').hasMatch(result)) {
+      return fallback;
+    }
+    return result;
+  }
+
+  final trimmedInput = fileName.trim();
+  var stem = trimmedInput;
+  var ext = '';
+  final lastDot = trimmedInput.lastIndexOf('.');
+  if (lastDot > 0 && lastDot < trimmedInput.length - 1) {
+    final candidateExt = trimmedInput.substring(lastDot);
+    if (candidateExt.length <= 16 &&
+        RegExp(r'^\.[A-Za-z0-9]+$').hasMatch(candidateExt)) {
+      stem = trimmedInput.substring(0, lastDot);
+      ext = candidateExt;
+    }
+  }
+  stem = normalizeStem(
+    stem
+        .replaceAll(RegExp(r'[<>:"/\\|?*~：\x00-\x1F\x7F]'), '_')
+        .replaceAll(RegExp(r'\s+'), ' '),
+  );
+  final maxStemBytes = (maxBytes - utf8.encode(ext).length).clamp(1, maxBytes);
+  if (utf8.encode(stem).length > maxStemBytes) {
+    final buffer = StringBuffer();
+    var usedBytes = 0;
+    for (final rune in stem.runes) {
+      final char = String.fromCharCode(rune);
+      final charBytes = utf8.encode(char).length;
+      if (usedBytes + charBytes > maxStemBytes) break;
+      buffer.write(char);
+      usedBytes += charBytes;
+    }
+    stem = normalizeStem(buffer.toString());
+  }
+  return '$stem$ext';
+}
+
 Future<void> saveFile({
   Uint8List? data,
   required String filename,
@@ -469,22 +525,21 @@ Future<void> saveFile({
   if (data == null && file == null) {
     throw Exception("data and file cannot be null at the same time");
   }
+  final safeFilename = sanitizeSaveFileName(filename);
   IO._isSelectingFiles = true;
   try {
     if (data != null) {
-      var cache = FilePath.join(App.cachePath, filename);
-      if (File(cache).existsSync()) {
-        File(cache).deleteSync();
-      }
-      await File(cache).writeAsBytes(data);
-      file = File(cache);
+      final cacheFile = File(FilePath.join(App.cachePath, safeFilename));
+      await cacheFile.parent.create(recursive: true);
+      await cacheFile.writeAsBytes(data, flush: true);
+      file = cacheFile;
     }
     if (App.isMobile) {
       final params = SaveFileDialogParams(sourceFilePath: file!.path);
       await FlutterFileDialog.saveFile(params: params);
     } else {
       final result = await file_selector.getSaveLocation(
-        suggestedName: filename,
+        suggestedName: safeFilename,
       );
       if (result != null) {
         var xFile = file_selector.XFile(file!.path);
@@ -593,16 +648,18 @@ class Share {
     required String filename,
     required String mime,
   }) {
+    final safeFilename = sanitizeSaveFileName(filename);
     if (!App.isWindows) {
       s.SharePlus.instance.share(
         s.ShareParams(
           files: [s.XFile.fromData(data, mimeType: mime)],
-          fileNameOverrides: [filename],
+          fileNameOverrides: [safeFilename],
         ),
       );
     } else {
       // write to cache
-      var file = File(FilePath.join(App.cachePath, filename));
+      var file = File(FilePath.join(App.cachePath, safeFilename));
+      file.parent.createSync(recursive: true);
       file.writeAsBytesSync(data);
       s.SharePlus.instance.share(s.ShareParams(files: [s.XFile(file.path)]));
     }

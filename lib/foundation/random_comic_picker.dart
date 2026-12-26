@@ -1,12 +1,69 @@
 import 'dart:math';
 
+import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/local.dart';
 
+enum RandomComicCollection { favorites, history, local }
+
 enum RandomComicStatus { any, notStarted, inProgress, completed }
+
+class RandomComicFilter {
+  static const storageKey = 'randomComicFilter';
+
+  const RandomComicFilter({
+    this.collection = RandomComicCollection.favorites,
+    this.folder = '',
+    this.status = RandomComicStatus.any,
+  });
+
+  final RandomComicCollection collection;
+  final String folder;
+  final RandomComicStatus status;
+
+  static RandomComicFilter load(List<String> availableFolders) {
+    final raw = appdata.implicitData[storageKey];
+    if (raw is! Map) return const RandomComicFilter();
+    final rawCollection = raw['collection'];
+    final collection = rawCollection is String
+        ? RandomComicCollection.values
+                  .where((value) => value.name == rawCollection)
+                  .firstOrNull ??
+              RandomComicCollection.favorites
+        : RandomComicCollection.favorites;
+    final rawFolder = raw['folder'];
+    final folder =
+        collection == RandomComicCollection.favorites &&
+            rawFolder is String &&
+            (rawFolder.isEmpty || availableFolders.contains(rawFolder))
+        ? rawFolder
+        : '';
+    final rawStatus = raw['status'];
+    final status = rawStatus is String
+        ? RandomComicStatus.values
+                  .where((value) => value.name == rawStatus)
+                  .firstOrNull ??
+              RandomComicStatus.any
+        : RandomComicStatus.any;
+    return RandomComicFilter(
+      collection: collection,
+      folder: folder,
+      status: status,
+    );
+  }
+
+  void save() {
+    appdata.implicitData[storageKey] = {
+      'collection': collection.name,
+      'folder': collection == RandomComicCollection.favorites ? folder : '',
+      'status': status.name,
+    };
+    appdata.writeImplicitData();
+  }
+}
 
 abstract final class RandomComicPicker {
   static ComicType _type(Comic comic) {

@@ -98,39 +98,46 @@ class _RandomComicAction extends StatelessWidget {
 
   Future<void> _pick(BuildContext context) async {
     final folders = LocalFavoritesManager().folderNames;
+    final initial = RandomComicFilter.load(folders);
     var submitted = false;
     final result = await showDialog<Comic?>(
       context: context,
       builder: (context) {
-        var collection = 'favorites';
-        var folder = '';
-        var status = RandomComicStatus.any;
+        var collection = initial.collection;
+        var folder = initial.folder;
+        var status = initial.status;
         return StatefulBuilder(
           builder: (context, setState) => AlertDialog(
             title: Text('Random comic'.tl),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButtonFormField<String>(
+                DropdownButtonFormField<RandomComicCollection>(
                   key: ValueKey('random-collection-$collection'),
                   initialValue: collection,
                   decoration: InputDecoration(labelText: 'From'.tl),
                   items: [
                     DropdownMenuItem(
-                      value: 'favorites',
+                      value: RandomComicCollection.favorites,
                       child: Text('Favorites'.tl),
                     ),
                     DropdownMenuItem(
-                      value: 'history',
+                      value: RandomComicCollection.history,
                       child: Text('History'.tl),
                     ),
-                    DropdownMenuItem(value: 'local', child: Text('Local'.tl)),
+                    DropdownMenuItem(
+                      value: RandomComicCollection.local,
+                      child: Text('Local'.tl),
+                    ),
                   ],
                   onChanged: (value) => setState(() {
-                    collection = value ?? 'favorites';
+                    collection = value ?? RandomComicCollection.favorites;
+                    if (collection != RandomComicCollection.favorites) {
+                      folder = '';
+                    }
                   }),
                 ),
-                if (collection == 'favorites')
+                if (collection == RandomComicCollection.favorites)
                   DropdownButtonFormField<String>(
                     key: ValueKey('random-folder-$folder'),
                     initialValue: folder,
@@ -181,12 +188,18 @@ class _RandomComicAction extends StatelessWidget {
                 label: Text('Pick'.tl),
                 onPressed: () {
                   submitted = true;
+                  RandomComicFilter(
+                    collection: collection,
+                    folder: folder,
+                    status: status,
+                  ).save();
                   final candidates = switch (collection) {
-                    'history' => RandomComicPicker.history(),
-                    'local' => RandomComicPicker.local(),
-                    _ => RandomComicPicker.favorites(
-                      folder.isEmpty ? null : folder,
-                    ),
+                    RandomComicCollection.history => RandomComicPicker.history(),
+                    RandomComicCollection.local => RandomComicPicker.local(),
+                    RandomComicCollection.favorites =>
+                      RandomComicPicker.favorites(
+                        folder.isEmpty ? null : folder,
+                      ),
                   };
                   Navigator.of(
                     context,

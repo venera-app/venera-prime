@@ -56,6 +56,13 @@ class _NetworkSettingsState extends State<NetworkSettings> {
           min: 1,
           max: 2,
         ).toSliver(),
+        _SwitchSetting(
+          title: "Auto resume downloads on startup".tl,
+          subtitle:
+              "Automatically resume unfinished downloads after restarting the app."
+                  .tl,
+          settingKey: 'autoResumeDownloadsOnStartup',
+        ).toSliver(),
         if (App.isAndroid) ...[
           _SettingPartTitle(
             title: "External Storage (SAF) Writing".tl,

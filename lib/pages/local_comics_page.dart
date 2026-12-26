@@ -3,6 +3,7 @@ import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_type.dart';
+import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
@@ -15,6 +16,8 @@ import 'package:venera/utils/pdf.dart';
 import 'package:venera/utils/translations.dart';
 import 'package:zip_flutter/zip_flutter.dart';
 import 'package:url_launcher/url_launcher_string.dart';
+
+enum LocalFavoriteFilter { all, favorited, notFavorited }
 
 class LocalComicsPage extends StatefulWidget {
   const LocalComicsPage({super.key});
@@ -31,6 +34,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   int? folder;
   bool uncategorized = false;
   bool customOrder = false;
+  LocalFavoriteFilter favoriteFilter = LocalFavoriteFilter.all;
   final _sizes = <String, Future<int>>{};
 
   String keyword = "";
@@ -53,6 +57,14 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
           ? assigned != null
           : folder != null && assigned != folder;
     });
+    if (favoriteFilter != LocalFavoriteFilter.all) {
+      final favorites = LocalFavoritesManager();
+      items.removeWhere((c) {
+        final isFav =
+            favorites.isInitialized && favorites.isExist(c.id, c.comicType);
+        return favoriteFilter == LocalFavoriteFilter.favorited ? !isFav : isFav;
+      });
+    }
     if (customOrder) {
       final original = {for (var i = 0; i < items.length; i++) items[i]: i};
       items.sort((a, b) {
@@ -283,12 +295,14 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     comics = LocalManager().getComics(sortType);
     update();
     LocalManager().addListener(update);
+    LocalFavoritesManager().addListener(update);
     super.initState();
   }
 
   @override
   void dispose() {
     LocalManager().removeListener(update);
+    LocalFavoritesManager().removeListener(update);
     super.dispose();
   }
 
@@ -665,6 +679,51 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                     ],
                   );
                 },
+              ),
+            ),
+          ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      Icons.favorite_outline,
+                      size: 18,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    for (final option in const [
+                      (
+                        LocalFavoriteFilter.all,
+                        'local-fav-filter-all',
+                        'All',
+                      ),
+                      (
+                        LocalFavoriteFilter.favorited,
+                        'local-fav-filter-favorited',
+                        'Favorited',
+                      ),
+                      (
+                        LocalFavoriteFilter.notFavorited,
+                        'local-fav-filter-not-favorited',
+                        'Not favorited',
+                      ),
+                    ])
+                      ChoiceChip(
+                        key: ValueKey(option.$2),
+                        label: Text(option.$3.tl),
+                        selected: favoriteFilter == option.$1,
+                        onSelected: (_) {
+                          if (favoriteFilter == option.$1) return;
+                          favoriteFilter = option.$1;
+                          update();
+                        },
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

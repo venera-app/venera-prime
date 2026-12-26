@@ -408,7 +408,11 @@ class _ReaderGestureDetectorState
     var image = await controller!.getImageByOffset(location);
     if (image != null) {
       var filetype = detectFileType(image);
-      saveFile(filename: "image${filetype.ext}", data: image);
+      await _saveReaderImage(
+        context,
+        data: image,
+        filename: "image${filetype.ext}",
+      );
     } else {
       context.showMessage(message: "No Image");
     }

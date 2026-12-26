@@ -923,7 +923,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     // The chapter index of different group is continuous, so we use chapter number is enough.
     var filename =
         "${context.reader.widget.name}_EP${context.reader.chapter}_P${imageIndex + 1 + context.reader.chapterPages.offset}${fileType.ext}";
-    saveFile(data: data, filename: filename);
+    await _saveReaderImage(context, data: data, filename: filename);
   }
 
   void share() async {

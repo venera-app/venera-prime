@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:path/path.dart' as paths;
 
 import 'package:flutter_saf/flutter_saf.dart' show AndroidDirectory;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:venera/foundation/app.dart';
@@ -447,7 +448,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   }
 
   bool get _isSafPath =>
-      App.isAndroid && path != null && path!.startsWith('android://');
+      (App.isAndroid || forceSafPathForTest) &&
+      path != null &&
+      path!.startsWith('android://');
 
   bool get _useSafStaging =>
       _isSafPath && appdata.settings['safDownloadMode'] == 'staging';
@@ -520,6 +523,19 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
   }
 
+  Future<void> _recordNewFilePaths(Iterable<String> filePaths) async {
+    if (_createdDownloadDirectory) return;
+    var changed = false;
+    for (final filePath in filePaths) {
+      if (_createdFiles.add(filePath)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      await LocalManager().saveCurrentDownloadingTasks();
+    }
+  }
+
   @override
   void cancel() {
     if (_cancelled || _committing) return;
@@ -550,20 +566,35 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       final root = path;
       final manager = LocalManager();
       if (root == null || !manager.isManagedPath(root)) return;
-      final dir = Directory(root);
+      final dir = await openDirectoryAsync(root);
       if (_createdDownloadDirectory && manager.find(id, comicType) == null) {
         if (await _matchesDirectoryOwner(dir)) {
           await dir.delete(recursive: true);
         }
       } else {
+        final affectedChapterDirs = <String>{};
         for (final name in _createdFiles) {
-          final file = File(name);
-          if (!manager.isManagedPath(name) ||
-              !(paths.equals(file.parent.path, root) ||
-                  paths.equals(file.parent.parent.path, root))) {
+          final parentPath = paths.dirname(name);
+          final grandParentPath = paths.dirname(parentPath);
+          final inRoot = paths.equals(parentPath, root);
+          final inChapterDir = paths.equals(grandParentPath, root);
+          if (!manager.isManagedPath(name) || (!inRoot && !inChapterDir)) {
             continue;
           }
-          if (await file.exists()) await file.delete();
+          final file = await openFileAsync(name);
+          if (await file.exists()) {
+            await file.delete();
+            if (inChapterDir) {
+              affectedChapterDirs.add(parentPath);
+            }
+          }
+        }
+        for (final dirPath in affectedChapterDirs) {
+          final chapterDir = await openDirectoryAsync(dirPath);
+          if (await chapterDir.exists() &&
+              await chapterDir.list(followLinks: false).isEmpty) {
+            await chapterDir.delete();
+          }
         }
         // Leave an old, unowned partial download marked so refresh skips it.
         if (manager.find(id, comicType) != null) await _deleteDownloadInfo();
@@ -1391,6 +1422,53 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
   }
 
+  Future<List<String>> _collectStagedSafTargetPaths(
+    String batchDirPath,
+    String safRootPath,
+  ) async {
+    final batchDir = Directory(batchDirPath);
+    if (!await batchDir.exists()) return const [];
+    final targets = <String>[];
+    await for (final entity in batchDir.list(followLinks: false)) {
+      if (entity is File) {
+        targets.add(FilePath.join(safRootPath, entity.name));
+      } else if (entity is Directory) {
+        final safChapterDir = FilePath.join(safRootPath, entity.name);
+        await for (final child in entity.list(followLinks: false)) {
+          if (child is File) {
+            targets.add(FilePath.join(safChapterDir, child.name));
+          }
+        }
+      }
+    }
+    return targets;
+  }
+
+  @visibleForTesting
+  Future<void> flushBatchDirToSafForTest(String batchDirPath) async {
+    final wasRunning = _isRunning;
+    _isRunning = true;
+    _safCopyCancelled = false;
+    try {
+      await _flushBatchDirToSaf(
+        batchDirPath,
+        _prefetchGeneration,
+        label: 'test-batch',
+        startTime: DateTime.now(),
+        downloadMs: 0,
+        pages: 0,
+        bytes: 0,
+        avgWriteMs: 0,
+        p90WriteMs: 0,
+        peakBps: 0,
+        retries: 0,
+        skipped: 0,
+      );
+    } finally {
+      _isRunning = wasRunning;
+    }
+  }
+
   Future<void> _flushBatchDirToSaf(
     String batchDirPath,
     int generation, {
@@ -1424,6 +1502,18 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       if (!await _hasStagingFiles(batchDirPath)) {
         await Directory(batchDirPath).deleteIgnoreError(recursive: true);
         return;
+      }
+      if (_safCopyCancelled || !_isRunning || generation != _prefetchGeneration) {
+        return;
+      }
+      if (!_createdDownloadDirectory) {
+        // Record staged targets before copy starts so cancel cleans up
+        // both fully flushed and partially flushed files in existing comics.
+        final stagedTargets = await _collectStagedSafTargetPaths(
+          batchDirPath,
+          safRootPath,
+        );
+        await _recordNewFilePaths(stagedTargets);
       }
       var flushedBytes = 0;
       final flushWatch = Stopwatch()..start();
@@ -1641,9 +1731,27 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
   }
 
+  void _failWithKind(
+    DownloadFailureKind kind,
+    String failureMessage, {
+    String? statusMessage,
+  }) {
+    _recordFailure(DownloadFailure(kind: kind, message: failureMessage));
+    _setError(statusMessage ?? 'Error: $failureMessage');
+  }
+
   @override
   void resume() {
-    if (!_cancelled) _runSerialized(_resume, _setError);
+    if (!_cancelled) {
+      _runSerialized(
+        _resume,
+        (message) => _failWithKind(
+          DownloadFailureKind.finalize,
+          message,
+          statusMessage: message,
+        ),
+      );
+    }
   }
 
   Future<void> _resume() async {
@@ -1692,11 +1800,22 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         return;
       }
       if (res.error) {
-        _setError("Error: ${res.errorMessage}");
+        _failWithKind(
+          DownloadFailureKind.comicInfo,
+          res.errorMessage ?? 'Failed to fetch comic info',
+          statusMessage: "Error: ${res.errorMessage}",
+        );
         return;
       } else {
         comic = res.data;
+        _removeFailureWhere(
+          (item) => item.kind == DownloadFailureKind.comicInfo,
+        );
       }
+    } else {
+      _removeFailureWhere(
+        (item) => item.kind == DownloadFailureKind.comicInfo,
+      );
     }
 
     final restoringOwnedDirectory = path != null && _createdDownloadDirectory;
@@ -1718,19 +1837,26 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         }
       } catch (e, s) {
         Log.error("Download", e.toString(), s);
-        _setError("Error: $e");
+        _failWithKind(DownloadFailureKind.finalize, e.toString());
         return;
       }
     }
 
     if (path == null || !LocalManager().isManagedPath(path!)) {
-      _setError("Error: Download path is outside local storage");
+      _failWithKind(
+        DownloadFailureKind.finalize,
+        "Download path is outside local storage",
+      );
       return;
     }
 
     if (restoringOwnedDirectory &&
         !await _matchesDirectoryOwner(await openDirectoryAsync(path!))) {
-      throw StateError('Download folder has changed since the task was saved');
+      _failWithKind(
+        DownloadFailureKind.finalize,
+        'Download folder has changed since the task was saved',
+      );
+      return;
     }
     await _writeDownloadInfo();
     await LocalManager().saveCurrentDownloadingTasks();
@@ -1767,13 +1893,20 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       }
       if (res.error) {
         Log.error("Download", res.errorMessage!);
-        _setError("Error: ${res.errorMessage}");
+        _failWithKind(
+          DownloadFailureKind.cover,
+          res.errorMessage ?? 'Failed to download cover',
+          statusMessage: "Error: ${res.errorMessage}",
+        );
         return;
       } else {
         _cover = res.data;
+        _removeFailureWhere((item) => item.kind == DownloadFailureKind.cover);
         notifyListeners();
       }
       await LocalManager().saveCurrentDownloadingTasks();
+    } else {
+      _removeFailureWhere((item) => item.kind == DownloadFailureKind.cover);
     }
 
     _images ??= {};
@@ -1949,7 +2082,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           try {
             await _rotateAndStartSafBatchFlush(generation);
           } catch (e) {
-            _setError("Error: $e");
+            _failWithKind(DownloadFailureKind.finalize, e.toString());
             return;
           }
           if (!_isRunning || generation != _prefetchGeneration) return;
@@ -1995,7 +2128,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
             await _awaitPendingSafFlush();
           }
         } catch (e) {
-          _setError("Error: $e");
+          _failWithKind(DownloadFailureKind.finalize, e.toString());
           return;
         }
       }
@@ -2008,9 +2141,14 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       }
       var completionError = _downloadCompletionError(verified);
       if (completionError != null) {
-        _setError(completionError);
+        _failWithKind(
+          DownloadFailureKind.finalize,
+          completionError,
+          statusMessage: completionError,
+        );
         return;
       }
+      _removeFailureWhere((item) => item.kind == DownloadFailureKind.finalize);
       _committing = true;
       break;
     }
@@ -2021,6 +2159,10 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       if (_isSafPath) {
         await Directory(_stagingRootPath).deleteIgnoreError(recursive: true);
       }
+    } catch (e, s) {
+      Log.error("Download", e.toString(), s);
+      _failWithKind(DownloadFailureKind.finalize, e.toString());
+      return;
     } finally {
       _committing = false;
     }
@@ -2198,22 +2340,35 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   int get hashCode => Object.hash(comicId, source.key);
 }
 
+@visibleForTesting
+bool forceSafPathForTest = false;
+
+@visibleForTesting
+int downloadRetryAttemptsForTest = 6;
+
+@visibleForTesting
+Duration Function(int attempt)? downloadRetryDelayForTest;
+
 Future<Res<T>> _runWithRetry<T>(
   Future<T> Function() task, {
-  int retry = 6,
+  int? retry,
   bool Function()? shouldContinue,
 }) async {
-  for (var i = 0; i < retry; i++) {
+  final attempts = retry ?? downloadRetryAttemptsForTest;
+  for (var i = 0; i < attempts; i++) {
     if (shouldContinue != null && !shouldContinue()) {
       return const Res.error("Canceled");
     }
     try {
       return Res(await task());
     } catch (e) {
-      if (i == retry - 1) {
+      if (i == attempts - 1) {
         return Res.error(e.toString());
       }
-      await Future.delayed(Duration(seconds: (i + 1).clamp(1, 30)));
+      final delay =
+          downloadRetryDelayForTest?.call(i) ??
+          Duration(seconds: (i + 1).clamp(1, 30));
+      await Future.delayed(delay);
     }
   }
   throw UnimplementedError();

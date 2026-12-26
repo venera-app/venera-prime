@@ -1304,3 +1304,18 @@ abstract interface class _ImageViewController {
 
   String? getImageKeyByOffset(Offset offset);
 }
+
+Future<void> _saveReaderImage(
+  BuildContext context, {
+  required Uint8List data,
+  required String filename,
+}) async {
+  try {
+    await saveFile(data: data, filename: filename);
+  } catch (e, s) {
+    Log.error('Reader', 'Failed to save image: $e', s);
+    if (context.mounted) {
+      context.showMessage(message: e.toString());
+    }
+  }
+}
