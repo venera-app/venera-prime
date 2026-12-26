@@ -1,5 +1,48 @@
 part of 'settings_page.dart';
 
+Future<void> showErrorLogDialog(BuildContext context) async {
+  String text;
+  try {
+    text = await Log.readErrorLogTail();
+  } catch (e) {
+    if (context.mounted) {
+      context.showMessage(message: e.toString());
+    }
+    return;
+  }
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text("Error log (errors.txt)".tl),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 420,
+        child: SingleChildScrollView(
+          child: SelectableText(
+            text.isEmpty ? "No error logs recorded yet.".tl : text,
+            style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+          ),
+        ),
+      ),
+      actions: [
+        if (text.isNotEmpty)
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              ctx.showMessage(message: "Copied".tl);
+            },
+            child: Text("Copy".tl),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: Text("Close".tl),
+        ),
+      ],
+    ),
+  );
+}
+
 class DebugPage extends StatefulWidget {
   const DebugPage({super.key});
 
@@ -17,6 +60,13 @@ class DebugPageState extends State<DebugPage> {
     return SmoothCustomScrollView(
       slivers: [
         SliverAppbar(title: Text("Debug".tl)),
+        _SwitchSetting(
+          title: "Record Network success logs".tl,
+          subtitle:
+              "Log HTTP requests and <400 responses (1 MB cap). Errors are always logged to errors.txt (4 MB cap)."
+                  .tl,
+          settingKey: "logNetworkInfo",
+        ).toSliver(),
         _CallbackSetting(
           title: "Reload Configs".tl,
           actionTitle: "Reload".tl,

@@ -654,6 +654,7 @@ class Settings with ChangeNotifier {
     'downloadThreads': 5,
     'deleteLocalComicFiles': true,
     'deleteLocalComicFavoriteAndHistory': false,
+    'logNetworkInfo': true,
     'enableLongPressToZoom': true,
     'longPressZoomPosition': "press", // press, center
     'checkUpdateOnStart': true,

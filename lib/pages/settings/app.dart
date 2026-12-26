@@ -57,6 +57,271 @@ class _AppSettingsState extends State<AppSettings> {
     }
   }
 
+  Future<void> _applyStoragePath(
+    BuildContext context,
+    String result, {
+    bool isDefaultTarget = false,
+  }) async {
+    String? missing;
+    try {
+      final old = LocalManager().directory;
+      if (!await old.exists()) {
+        if (!context.mounted) return;
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(
+              'Previous folder unavailable. Switch without moving files?'.tl,
+            ),
+            content: Text(old.path),
+            actions: [
+              for (final yes in [false, true])
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, yes),
+                  child: Text((yes ? 'Continue' : 'Cancel').tl),
+                ),
+            ],
+          ),
+        );
+        if (proceed != true) return;
+        missing = old.path;
+      }
+    } catch (error) {
+      if (context.mounted) {
+        context.showMessage(message: error.toString());
+      }
+      return;
+    }
+
+    String targetPath;
+    if (isDefaultTarget) {
+      targetPath = result;
+      final defaultDir = Directory(targetPath);
+      if (await defaultDir.exists()) {
+        StorageDirectoryInspection inspection;
+        try {
+          inspection = await LocalManager().inspectStorageTarget(targetPath);
+        } catch (error) {
+          if (context.mounted) {
+            context.showMessage(message: error.toString());
+          }
+          return;
+        }
+        if (inspection.hasUserContents) {
+          if (!context.mounted) return;
+          final adopt = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text('Built-in folder already has files'.tl),
+              content: Text(
+                'The default built-in folder already contains files:\n@path\n\nSwitch to it directly without copying or deleting?'
+                    .tlParams({'path': targetPath}),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text('Cancel'.tl),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text('Switch directly'.tl),
+                ),
+              ],
+            ),
+          );
+          if (adopt != true) return;
+          final err = await ImportComic.withLibraryLock(
+            () => LocalManager().switchToExistingLibrary(targetPath),
+          );
+          if (!context.mounted) return;
+          context.showMessage(message: err ?? 'Path set successfully'.tl);
+          if (err == null) setState(() {});
+          return;
+        }
+      }
+    } else {
+      StorageDirectoryInspection inspection;
+      try {
+        inspection = await LocalManager().inspectStorageTarget(result);
+      } catch (error) {
+        if (context.mounted) {
+          context.showMessage(message: error.toString());
+        }
+        return;
+      }
+
+      if (inspection.hasExistingLibrary) {
+        if (!context.mounted) return;
+        final action = await showDialog<String>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text('Existing library detected'.tl),
+            content: Text(
+              'An existing library may already be present at:\n@existing\n\nChoose whether to adopt it directly (no copy/delete) or create a new isolated folder:\n@next'
+                  .tlParams({
+                    'existing': inspection.existingLibraryPath!,
+                    'next': inspection.suggestedNewPath,
+                  }),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text('Cancel'.tl),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, 'create'),
+                child: Text('Create separate folder'.tl),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, 'adopt'),
+                child: Text('Use existing library'.tl),
+              ),
+            ],
+          ),
+        );
+        if (action == null) return;
+        if (action == 'adopt') {
+          final err = await ImportComic.withLibraryLock(
+            () => LocalManager().switchToExistingLibrary(
+              inspection.existingLibraryPath!,
+            ),
+          );
+          if (!context.mounted) return;
+          context.showMessage(message: err ?? 'Path set successfully'.tl);
+          if (err == null) setState(() {});
+          return;
+        }
+      }
+      targetPath = inspection.suggestedNewPath;
+    }
+
+    var migrateFiles = true;
+    if (missing == null &&
+        !LocalManager().isSameStoragePath(targetPath) &&
+        await LocalManager().hasExistingDownloads()) {
+      if (!context.mounted) return;
+      final moveChoice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Existing downloads detected'.tl),
+          content: Text(
+            'Existing downloads were found at:\n@old\n\nTarget folder:\n@next\n\nChoose "Migrate" to copy, verify, and clean up the old folder, or "Do not migrate" to switch paths and keep the old files.'
+                .tlParams({'old': LocalManager().path, 'next': targetPath}),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('Cancel'.tl),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'skip'),
+              child: Text('Do not migrate'.tl),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'migrate'),
+              child: Text('Migrate'.tl),
+            ),
+          ],
+        ),
+      );
+      if (moveChoice == null) return;
+      migrateFiles = moveChoice == 'migrate';
+    }
+
+    if (!migrateFiles) {
+      final targetDir = Directory(targetPath);
+      var createdTargetDir = false;
+      try {
+        if (!await targetDir.exists()) {
+          await targetDir.create(recursive: true);
+          createdTargetDir = true;
+        }
+      } catch (error) {
+        if (context.mounted) {
+          context.showMessage(message: error.toString());
+        }
+        return;
+      }
+      final err = await ImportComic.withLibraryLock(
+        () => LocalManager().switchToExistingLibrary(targetPath),
+      );
+      if (err != null && createdTargetDir) {
+        try {
+          if (await targetDir.exists()) {
+            await targetDir.delete(recursive: true);
+          }
+        } catch (_) {}
+      }
+      if (!context.mounted) return;
+      context.showMessage(
+        message:
+            err ??
+            'Path switched. Existing downloads were kept at the old folder.'.tl,
+      );
+      if (err == null) setState(() {});
+      return;
+    }
+
+    var cancelled = false;
+    var loadingDialog = showLoadingDialog(
+      App.rootContext,
+      allowBackground: true,
+      withProgress: true,
+      taskKey: 'storage-migration',
+      onCancel: targetPath.startsWith('android://')
+          ? () => cancelled = true
+          : null,
+      message: "Set New Storage Path".tl,
+    );
+    String? cleanupWarning;
+    try {
+      final res = await ImportComic.withLibraryLock(
+        () => LocalManager().migrateStoragePath(
+          targetPath,
+          confirmedUnavailablePath: missing,
+          createTargetIfMissing: true,
+          isCancelled: () => cancelled,
+          onProgress: (completedFiles, totalFiles, completedBytes, totalBytes) {
+            if (totalFiles > 0) {
+              loadingDialog.setProgress(completedFiles / totalFiles);
+              loadingDialog.setMessage(
+                '${"Set New Storage Path".tl} ($completedFiles/$totalFiles · ${bytesToReadableString(completedBytes)}/${bytesToReadableString(totalBytes)})',
+              );
+            }
+          },
+        ),
+      );
+      if (!res.isSuccess) loadingDialog.fail(res.error!);
+      cleanupWarning = res.cleanupWarning;
+      if (context.mounted) {
+        context.showMessage(message: res.error ?? "Path set successfully".tl);
+        if (res.switched) setState(() {});
+      }
+    } catch (error) {
+      loadingDialog.fail(error);
+      if (context.mounted) {
+        context.showMessage(message: error.toString());
+      }
+    } finally {
+      loadingDialog.close();
+    }
+    if (cleanupWarning != null && App.rootContext.mounted) {
+      await showDialog<void>(
+        context: App.rootContext,
+        builder: (ctx) => AlertDialog(
+          title: Text('Old folder cleanup failed'.tl),
+          content: SelectableText(cleanupWarning!),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Close'.tl),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return SmoothCustomScrollView(
@@ -88,7 +353,7 @@ class _AppSettingsState extends State<AppSettings> {
         _CallbackSetting(
           title: "Set New Storage Path".tl,
           subtitle:
-              "Choose an empty folder. Finish or cancel queued downloads before moving."
+              "Choose a folder for your local library. Finish or cancel queued downloads before moving."
                   .tl,
           actionTitle: "Set".tl,
           callback: () async {
@@ -109,79 +374,25 @@ class _AppSettingsState extends State<AppSettings> {
               return;
             }
             if (result == null) return;
-            String? missing;
-            try {
-              final old = LocalManager().directory;
-              if (!await old.exists()) {
-                if (!context.mounted) return;
-                final proceed = await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: Text(
-                      'Previous folder unavailable. Switch without moving files?'
-                          .tl,
-                    ),
-                    content: Text(old.path),
-                    actions: [
-                      for (final yes in [false, true])
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx, yes),
-                          child: Text((yes ? 'Continue' : 'Cancel').tl),
-                        ),
-                    ],
-                  ),
-                );
-                if (proceed != true) return;
-                missing = old.path;
-              }
-            } catch (error) {
-              if (context.mounted) {
-                context.showMessage(message: error.toString());
-              }
+            await _applyStoragePath(context, result);
+          },
+        ).toSliver(),
+        _CallbackSetting(
+          title: "Restore default storage path".tl,
+          subtitle:
+              "Switch back to the app's built-in storage folder (faster downloads, cleared on uninstall)."
+                  .tl,
+          actionTitle: "Restore".tl,
+          callback: () async {
+            final defaultPath = await LocalManager().findDefaultPath();
+            if (!context.mounted) return;
+            if (LocalManager().isSameStoragePath(defaultPath)) {
+              context.showMessage(
+                message: "Already using default storage path".tl,
+              );
               return;
             }
-            var cancelled = false;
-            var loadingDialog = showLoadingDialog(
-              App.rootContext,
-              allowBackground: true,
-              withProgress: true,
-              taskKey: 'storage-migration',
-              onCancel: result.startsWith('android://')
-                  ? () => cancelled = true
-                  : null,
-              message: "Set New Storage Path".tl,
-            );
-            try {
-              final res = await ImportComic.withLibraryLock(
-                () => LocalManager().setNewPath(
-                  result!,
-                  confirmedUnavailablePath: missing,
-                  isCancelled: () => cancelled,
-                  onProgress:
-                      (completedFiles, totalFiles, completedBytes, totalBytes) {
-                        if (totalFiles > 0) {
-                          loadingDialog.setProgress(
-                            completedFiles / totalFiles,
-                          );
-                          loadingDialog.setMessage(
-                            '${"Set New Storage Path".tl} ($completedFiles/$totalFiles · ${bytesToReadableString(completedBytes)}/${bytesToReadableString(totalBytes)})',
-                          );
-                        }
-                      },
-                ),
-              );
-              if (res != null) loadingDialog.fail(res);
-              if (!context.mounted) return;
-              context.showMessage(message: res ?? "Path set successfully".tl);
-              if (res == null) setState(() {});
-            } catch (error) {
-              loadingDialog.fail(error);
-              if (context.mounted) {
-                context.showMessage(message: error.toString());
-              }
-            } finally {
-              loadingDialog.close();
-            }
+            await _applyStoragePath(context, defaultPath, isDefaultTarget: true);
           },
         ).toSliver(),
         _CallbackSetting(
@@ -934,7 +1145,9 @@ class _LogsPageState extends State<LogsPage> {
         : Log.logs.where((log) => log.level.name == logLevelToShow).toList();
     return Scaffold(
       appBar: Appbar(
-        title: Text("Logs".tl),
+        title: Text(
+          "${'Logs'.tl} (${bytesToReadableString(Log.totalLogSizeBytes())})",
+        ),
         actions: [
           IconButton(
             onPressed: () => setState(() {
@@ -993,6 +1206,10 @@ class _LogsPageState extends State<LogsPage> {
                         message: "Only valid for this run".tl,
                       );
                     },
+                  ),
+                  PopupMenuItem(
+                    child: Text("View error log".tl),
+                    onTap: () => showErrorLogDialog(context),
                   ),
                   PopupMenuItem(
                     child: Text("Export".tl),

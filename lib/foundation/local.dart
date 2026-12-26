@@ -229,7 +229,60 @@ class _LocalMetadata {
   const _LocalMetadata({this.title, this.author, this.description, this.tags});
 }
 
+class StorageDirectoryInspection {
+  const StorageDirectoryInspection({
+    required this.selectedPath,
+    required this.isSelectedNamedDefault,
+    required this.hasUserContents,
+    required this.existingLibraryPath,
+    required this.suggestedNewPath,
+  });
+
+  final String selectedPath;
+  final bool isSelectedNamedDefault;
+  final bool hasUserContents;
+  final String? existingLibraryPath;
+  final String suggestedNewPath;
+
+  bool get hasExistingLibrary => existingLibraryPath != null;
+}
+
+class StorageMigrationResult {
+  const StorageMigrationResult({
+    this.error,
+    this.cleanupWarning,
+    this.finalPath,
+    this.switched = false,
+  });
+
+  final String? error;
+  final String? cleanupWarning;
+  final String? finalPath;
+  final bool switched;
+
+  bool get isSuccess => error == null;
+}
+
+class _DirectoryStats {
+  const _DirectoryStats(this.files, this.bytes);
+
+  final int files;
+  final int bytes;
+}
+
 class LocalManager with ChangeNotifier {
+  static const defaultLibraryFolderName = 'VeneraPrime';
+
+  static const _ignoredMarkerFiles = {
+    '.nomedia',
+    '.ds_store',
+    'thumbs.db',
+    'desktop.ini',
+  };
+
+  static bool _isIgnoredMarkerFile(String name) =>
+      _ignoredMarkerFiles.contains(name.toLowerCase());
+
   static LocalManager? _instance;
 
   LocalManager._();
@@ -259,22 +312,151 @@ class LocalManager with ChangeNotifier {
     }
   }
 
-  // return error message if failed
-  Future<String?> setNewPath(
-    String newPath, {
-    String? confirmedUnavailablePath,
-    CopyProgressCallback? onProgress,
-    bool Function()? isCancelled,
+  bool _isIgnoredMarkerEntity(FileSystemEntity entity) =>
+      entity is File && _isIgnoredMarkerFile(entity.name);
+
+  Future<bool> _looksLikeExistingLibrary(Directory dir) async {
+    if (!await dir.exists()) return false;
+    var hasUserEntry = false;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (_isIgnoredMarkerEntity(entity)) continue;
+      hasUserEntry = true;
+      if (entity is File) {
+        final lower = entity.name.toLowerCase();
+        if (lower == '.venera_download.json' ||
+            lower == 'metadata.json' ||
+            lower == 'comicinfo.xml') {
+          return true;
+        }
+      } else if (entity is Directory) {
+        try {
+          await for (final child in entity.list(followLinks: false)) {
+            if (child is File) {
+              final lower = child.name.toLowerCase();
+              if (lower == '.venera_download.json' ||
+                  lower == 'metadata.json' ||
+                  lower == 'comicinfo.xml' ||
+                  lower.startsWith('cover.')) {
+                return true;
+              }
+            }
+          }
+        } catch (_) {
+          // Ignore unreadable child directories when probing heuristically.
+        }
+      }
+    }
+    if (dir.name == defaultLibraryFolderName && hasUserEntry) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<bool> _hasUserContents(Directory dir) async {
+    if (!await dir.exists()) return false;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (!_isIgnoredMarkerEntity(entity)) return true;
+    }
+    return false;
+  }
+
+  /// Returns true when the current storage directory contains non-marker files
+  /// or folders (i.e. existing downloads or local library data).
+  Future<bool> hasExistingDownloads() async {
+    return _hasUserContents(directory);
+  }
+
+  bool isSameStoragePath(String otherPath) {
+    return path_utils.canonicalize(path) == path_utils.canonicalize(otherPath);
+  }
+
+  Future<String> _pickUniqueSiblingLibraryPath(
+    String parentPath, {
+    bool skipBaseName = false,
   }) async {
+    if (!skipBaseName) {
+      final base = Directory(
+        FilePath.join(parentPath, defaultLibraryFolderName),
+      );
+      if (!await base.exists()) return base.path;
+    }
+    for (var i = 2; i <= 999; i++) {
+      final candidate = Directory(
+        FilePath.join(parentPath, '$defaultLibraryFolderName ($i)'),
+      );
+      if (!await candidate.exists()) return candidate.path;
+    }
+    return FilePath.join(
+      parentPath,
+      '$defaultLibraryFolderName (${DateTime.now().millisecondsSinceEpoch})',
+    );
+  }
+
+  /// Inspects a user-selected directory to decide whether to offer adopting
+  /// an existing library or creating an isolated `VeneraPrime` directory.
+  Future<StorageDirectoryInspection> inspectStorageTarget(
+    String selectedPath,
+  ) async {
+    final selectedDir = Directory(selectedPath);
+    if (!await selectedDir.exists()) {
+      throw const FileSystemException('Directory does not exist');
+    }
+    final isDefaultNamed = selectedDir.name == defaultLibraryFolderName;
+    final hasContents = await _hasUserContents(selectedDir);
+    String? existingLibraryPath;
+
+    if (await _looksLikeExistingLibrary(selectedDir)) {
+      existingLibraryPath = selectedPath;
+    } else if (!isDefaultNamed) {
+      final childDefault = Directory(
+        FilePath.join(selectedPath, defaultLibraryFolderName),
+      );
+      if (await childDefault.exists() &&
+          await _hasUserContents(childDefault)) {
+        existingLibraryPath = childDefault.path;
+      }
+    }
+
+    final String suggestedNewPath;
+    if (isDefaultNamed && !hasContents) {
+      // Selected an empty VeneraPrime folder: use it directly without
+      // escaping the folder or creating a numbered sibling.
+      suggestedNewPath = selectedPath;
+    } else if (isDefaultNamed && selectedPath.startsWith('android://')) {
+      // SAF only grants write permission inside the selected tree, so avoid
+      // nesting an identical VeneraPrime/VeneraPrime child directory.
+      suggestedNewPath = await _pickUniqueSiblingLibraryPath(
+        selectedPath,
+        skipBaseName: true,
+      );
+    } else {
+      final parentForNew = isDefaultNamed
+          ? path_utils.dirname(selectedPath)
+          : selectedPath;
+      suggestedNewPath = await _pickUniqueSiblingLibraryPath(parentForNew);
+    }
+
+    return StorageDirectoryInspection(
+      selectedPath: selectedPath,
+      isSelectedNamedDefault: isDefaultNamed,
+      hasUserContents: hasContents,
+      existingLibraryPath: existingLibraryPath,
+      suggestedNewPath: suggestedNewPath,
+    );
+  }
+
+  /// Switches storage path to an existing library directory without copying,
+  /// deleting, renaming, or creating numbered sibling directories.
+  Future<String?> switchToExistingLibrary(String existingPath) async {
     if (_changingPath) {
       return "Storage path change already in progress";
     }
-    var newDir = Directory(newPath);
-    if (!await newDir.exists()) {
+    final targetDir = Directory(existingPath);
+    if (!await targetDir.exists()) {
       return "Directory does not exist";
     }
     final sourcePath = path_utils.canonicalize(path);
-    final destinationPath = path_utils.canonicalize(newPath);
+    final destinationPath = path_utils.canonicalize(existingPath);
     if (sourcePath == destinationPath) {
       return null;
     }
@@ -282,39 +464,242 @@ class LocalManager with ChangeNotifier {
       return 'Please finish or cancel downloads before changing the storage path'
           .tl;
     }
-    if (path_utils.isWithin(sourcePath, destinationPath)) {
-      return "New storage path cannot be inside the current storage path";
+    _changingPath = true;
+    try {
+      if (App.isAndroid && !await targetDir.joinFile('.nomedia').exists()) {
+        await targetDir.joinFile('.nomedia').create();
+      }
+      await atomicWriteString(
+        File(FilePath.join(App.dataPath, 'local_path')),
+        existingPath,
+      );
+      path = existingPath;
+      try {
+        await refresh();
+      } catch (e, s) {
+        Log.warning('IO', 'Failed to refresh library after switching path: $e');
+        Log.error('IO', e, s);
+      }
+      notifyListeners();
+      return null;
+    } catch (e, s) {
+      Log.error("IO", e, s);
+      return e.toString();
+    } finally {
+      _changingPath = false;
     }
-    if (!await newDir.list().isEmpty) {
-      return "Directory is not empty";
+  }
+
+  static Future<_DirectoryStats> _walkDirectoryStats(String rootPath) async {
+    var files = 0;
+    var bytes = 0;
+    Future<void> walk(Directory dir) async {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          if (_isIgnoredMarkerFile(entity.name)) continue;
+          files++;
+          bytes += await File(entity.path).length();
+        } else if (entity is Directory) {
+          await walk(entity);
+        } else {
+          throw FileSystemException(
+            'Unsupported filesystem entry during verification',
+            entity.path,
+          );
+        }
+      }
+    }
+
+    await walk(Directory(rootPath));
+    return _DirectoryStats(files, bytes);
+  }
+
+  Future<_DirectoryStats> _measureDirectory(Directory root) async {
+    final rootPath = root.path;
+    final isSaf = rootPath.startsWith('android://');
+    // Keep custom unit-test IOOverrides working on the current isolate while
+    // still running production local paths off the UI isolate.
+    if (!isSaf && hasCustomIOOverrides) {
+      return _walkDirectoryStats(rootPath);
+    }
+    return Isolate.run(() async {
+      if (isSaf) {
+        await SAFTaskWorker().init();
+        try {
+          return await overrideIO(() => _walkDirectoryStats(rootPath));
+        } finally {
+          SAFTaskWorker().dispose();
+        }
+      }
+      return _walkDirectoryStats(rootPath);
+    });
+  }
+
+  Future<void> _deleteDirectoryContentsOffMain(
+    Directory dir, {
+    required bool removeEmptyDefaultShell,
+  }) async {
+    final dirPath = dir.path;
+    final isSaf = dirPath.startsWith('android://');
+    if (!isSaf && hasCustomIOOverrides) {
+      await dir.deleteContents(recursive: true);
+      if (removeEmptyDefaultShell &&
+          await dir.exists() &&
+          await dir.list(followLinks: false).isEmpty) {
+        await dir.delete();
+      }
+      return;
+    }
+    await Isolate.run(() async {
+      Future<void> clean() async {
+        final target = Directory(dirPath);
+        if (!await target.exists()) return;
+        await for (final entity in target.list(followLinks: false)) {
+          await entity.delete(recursive: true);
+        }
+        if (removeEmptyDefaultShell &&
+            await target.exists() &&
+            await target.list(followLinks: false).isEmpty) {
+          await target.delete();
+        }
+      }
+
+      if (isSaf) {
+        await SAFTaskWorker().init();
+        try {
+          await overrideIO(clean);
+        } finally {
+          SAFTaskWorker().dispose();
+        }
+      } else {
+        await clean();
+      }
+    });
+  }
+
+  Future<void> _rollbackTargetDirectory(
+    Directory newDir, {
+    required bool createdTargetDirectory,
+  }) async {
+    try {
+      if (createdTargetDirectory) {
+        if (await newDir.exists()) {
+          await newDir.delete(recursive: true);
+        }
+      } else {
+        await newDir.deleteContents(recursive: true);
+      }
+    } catch (error, stack) {
+      Log.warning('IO', 'Failed to clean incomplete migration target: $error');
+      Log.error('IO', error, stack);
+    }
+  }
+
+  /// Migrates storage contents to [newPath], verifies file counts and byte
+  /// totals before committing the path switch, and reports old-directory
+  /// cleanup failures instead of ignoring them silently.
+  Future<StorageMigrationResult> migrateStoragePath(
+    String newPath, {
+    String? confirmedUnavailablePath,
+    bool createdTargetDirectory = false,
+    bool createTargetIfMissing = false,
+    CopyProgressCallback? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    if (_changingPath) {
+      return const StorageMigrationResult(
+        error: "Storage path change already in progress",
+      );
+    }
+    var newDir = Directory(newPath);
+    final sourcePath = path_utils.canonicalize(path);
+    final destinationPath = path_utils.canonicalize(newPath);
+    if (sourcePath == destinationPath) {
+      return StorageMigrationResult(finalPath: newPath, switched: true);
+    }
+    if (downloadingTasks.isNotEmpty) {
+      if (createdTargetDirectory &&
+          !path_utils.isWithin(sourcePath, destinationPath)) {
+        await _rollbackTargetDirectory(newDir, createdTargetDirectory: true);
+      }
+      return StorageMigrationResult(
+        error:
+            'Please finish or cancel downloads before changing the storage path'
+                .tl,
+      );
+    }
+    if (path_utils.isWithin(sourcePath, destinationPath)) {
+      return const StorageMigrationResult(
+        error: "New storage path cannot be inside the current storage path",
+      );
+    }
+    var ownsTargetDir = createdTargetDirectory;
+    if (!await newDir.exists()) {
+      if (!createTargetIfMissing) {
+        return const StorageMigrationResult(error: "Directory does not exist");
+      }
+      await newDir.create(recursive: true);
+      ownsTargetDir = true;
+    }
+    if (await _hasUserContents(newDir)) {
+      return const StorageMigrationResult(error: "Directory is not empty");
     }
     _changingPath = true;
     try {
       final oldDirectory = directory;
       final migrate = await oldDirectory.exists();
       if (!migrate && confirmedUnavailablePath != oldDirectory.path) {
-        return 'Directory does not exist';
+        if (ownsTargetDir) {
+          await _rollbackTargetDirectory(newDir, createdTargetDirectory: true);
+        }
+        return const StorageMigrationResult(error: 'Directory does not exist');
       }
-      if (isCancelled?.call() == true) return 'Migration cancelled'.tl;
+      if (isCancelled?.call() == true) {
+        await _rollbackTargetDirectory(
+          newDir,
+          createdTargetDirectory: ownsTargetDir,
+        );
+        return StorageMigrationResult(error: 'Migration cancelled'.tl);
+      }
+      _DirectoryStats? expectedStats;
       try {
         if (migrate) {
+          expectedStats = await _measureDirectory(oldDirectory);
           await copyDirectoryIsolate(
             oldDirectory,
             newDir,
             onProgress: onProgress,
             isCancelled: isCancelled,
           );
+          final actualStats = await _measureDirectory(newDir);
+          if (actualStats.files != expectedStats.files ||
+              actualStats.bytes != expectedStats.bytes) {
+            await _rollbackTargetDirectory(
+              newDir,
+              createdTargetDirectory: ownsTargetDir,
+            );
+            return StorageMigrationResult(
+              error:
+                  'Migration verification failed (source: ${expectedStats.files} files / ${expectedStats.bytes} bytes, target: ${actualStats.files} files / ${actualStats.bytes} bytes). Original folder has been kept.',
+            );
+          }
         }
       } on CopyCancelledException {
-        try {
-          await newDir.deleteContents(recursive: true);
-        } catch (_) {}
-        return 'Migration cancelled'.tl;
-      } catch (e) {
-        try {
-          await newDir.deleteContents(recursive: true);
-        } catch (_) {}
-        rethrow;
+        await _rollbackTargetDirectory(
+          newDir,
+          createdTargetDirectory: ownsTargetDir,
+        );
+        return StorageMigrationResult(error: 'Migration cancelled'.tl);
+      } catch (e, s) {
+        Log.error("IO", e, s);
+        await _rollbackTargetDirectory(
+          newDir,
+          createdTargetDirectory: ownsTargetDir,
+        );
+        return StorageMigrationResult(
+          error:
+              'Migration failed or could not be verified: $e. Original folder has been kept.',
+        );
       }
       if (App.isAndroid && !await newDir.joinFile('.nomedia').exists()) {
         await newDir.joinFile('.nomedia').create();
@@ -325,24 +710,56 @@ class LocalManager with ChangeNotifier {
       );
       path = newPath;
       notifyListeners();
-      // The new location is committed. A locked old file on Windows must not
-      // leave the running app pointing at a partially deleted old directory.
-      try {
-        if (migrate) await oldDirectory.deleteContents(recursive: true);
-      } catch (error, stack) {
-        Log.warning(
-          'IO',
-          'Storage moved; old directory cleanup failed: $error',
-        );
-        Log.error('IO', error, stack);
+
+      // Only clean the old directory after copy + verification + commit succeed.
+      String? cleanupWarning;
+      if (migrate) {
+        try {
+          await _deleteDirectoryContentsOffMain(
+            oldDirectory,
+            removeEmptyDefaultShell:
+                oldDirectory.name == defaultLibraryFolderName,
+          );
+        } catch (error, stack) {
+          cleanupWarning =
+              'Storage path switched to the new folder, but cleaning the old folder failed: $error. Please review the old folder manually.';
+          Log.warning('IO', cleanupWarning);
+          Log.error('IO', error, stack);
+        }
       }
-      return null;
+      return StorageMigrationResult(
+        finalPath: newPath,
+        switched: true,
+        cleanupWarning: cleanupWarning,
+      );
     } catch (e, s) {
       Log.error("IO", e, s);
-      return e.toString();
+      return StorageMigrationResult(error: e.toString());
     } finally {
       _changingPath = false;
     }
+  }
+
+  // return error message if failed
+  Future<String?> setNewPath(
+    String newPath, {
+    String? confirmedUnavailablePath,
+    bool createdTargetDirectory = false,
+    CopyProgressCallback? onProgress,
+    bool Function()? isCancelled,
+    void Function(String warning)? onWarning,
+  }) async {
+    final result = await migrateStoragePath(
+      newPath,
+      confirmedUnavailablePath: confirmedUnavailablePath,
+      createdTargetDirectory: createdTargetDirectory,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+    if (result.cleanupWarning != null) {
+      onWarning?.call(result.cleanupWarning!);
+    }
+    return result.error;
   }
 
   Future<String> findDefaultPath() async {

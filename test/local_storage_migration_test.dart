@@ -34,6 +34,11 @@ class _LockedDirectory implements Directory {
   @override
   Future<bool> exists() => actual.exists();
   @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => actual.list(recursive: recursive, followLinks: followLinks);
+  @override
   List<FileSystemEntity> listSync({
     bool recursive = false,
     bool followLinks = true,

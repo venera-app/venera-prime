@@ -296,7 +296,24 @@ Future<void> copyDirectoryIsolate(
     );
     return;
   }
-  await Isolate.run(() => overrideIO(() => copyDirectory(source, destination)));
+  final sourcePath = source.path;
+  final destPath = destination.path;
+  final needsSaf =
+      sourcePath.startsWith('android://') || destPath.startsWith('android://');
+  await Isolate.run(() async {
+    if (needsSaf) {
+      await SAFTaskWorker().init();
+    }
+    try {
+      await overrideIO(
+        () => copyDirectory(Directory(sourcePath), Directory(destPath)),
+      );
+    } finally {
+      if (needsSaf) {
+        SAFTaskWorker().dispose();
+      }
+    }
+  });
 }
 
 String findValidDirectoryName(String path, String directory) {
@@ -538,6 +555,11 @@ final class _IOOverrides extends IOOverrides {
 }
 
 bool get _usesAppSafOverrides => IOOverrides.current is _IOOverrides;
+
+/// True when a custom (typically test) [IOOverrides] is active rather than the
+/// app's own SAF [_IOOverrides].
+bool get hasCustomIOOverrides =>
+    IOOverrides.current != null && !_usesAppSafOverrides;
 
 /// Resolve a [File] without synchronous SAF queries when app IO overrides
 /// handle `android://` paths.
