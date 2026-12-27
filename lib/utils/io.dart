@@ -229,6 +229,62 @@ class CopyCancelledException implements Exception {
 
 const _safMetadataChannel = MethodChannel('flutter_saf/metadata');
 
+class SafComicScanResult {
+  const SafComicScanResult({
+    this.invalid = false,
+    this.invalidChapter,
+    this.rootImages = const [],
+    this.chapterFirstImages = const {},
+  });
+
+  final bool invalid;
+  final String? invalidChapter;
+  final List<String> rootImages;
+  final Map<String, String> chapterFirstImages;
+
+  factory SafComicScanResult.fromMap(Map<String, dynamic> map) {
+    final invalid = map['invalid'] == true;
+    if (invalid) {
+      return SafComicScanResult(
+        invalid: true,
+        invalidChapter: map['invalidChapter'] as String?,
+      );
+    }
+    final rootImages = (map['rootImages'] as List?)?.whereType<String>().toList() ?? const [];
+    final chapterFirstImages = <String, String>{};
+    final rawChapters = map['chapterFirstImages'] as Map?;
+    if (rawChapters != null) {
+      rawChapters.forEach((key, value) {
+        if (key is String && value is String && value.isNotEmpty) {
+          chapterFirstImages[key] = value;
+        }
+      });
+    }
+    return SafComicScanResult(
+      rootImages: rootImages,
+      chapterFirstImages: chapterFirstImages,
+    );
+  }
+}
+
+bool canScanSafComicDirectory(String path) =>
+    App.isAndroid && path.startsWith('android://') && _usesAppSafOverrides;
+
+Future<SafComicScanResult?> scanSafComicDirectory(
+  String path,
+  Set<String> imageExtensions,
+) async {
+  final map = await _safMetadataChannel.invokeMapMethod<String, dynamic>(
+    'scanComicDirectory',
+    {
+      'path': path,
+      'imageExtensions': imageExtensions.toList(growable: false),
+    },
+  );
+  if (map == null) return null;
+  return SafComicScanResult.fromMap(map);
+}
+
 Future<void> copyDirectoryToSafNative(
   String srcPath,
   String dstPath, {

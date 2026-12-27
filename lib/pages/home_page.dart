@@ -999,6 +999,8 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
   bool copyToLocalFolder = true;
 
   bool cancelled = false;
+  bool _started = false;
+  bool _dismissedBeforeStart = false;
 
   @override
   void dispose() {
@@ -1025,8 +1027,14 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
       "Restore local downloads".tl,
     ];
 
-    return ContentDialog(
-      dismissible: !loading,
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop && !_started) {
+          _dismissedBeforeStart = true;
+        }
+      },
+      child: ContentDialog(
+      dismissible: true,
       title: "Import Comics".tl,
       content: loading
           ? SizedBox(
@@ -1114,18 +1122,30 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
           child: Text("Select".tl),
         ),
       ],
+    ),
     );
   }
 
   void selectAndImport() async {
+    if (loading) return;
     height = key.currentContext!.size!.height;
 
     setState(() {
       loading = true;
     });
+    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     var importer = ImportComic(
       selectedFolder: selectedFolder,
       copyToLocal: copyToLocalFolder,
+      onStarted: () {
+        if (_dismissedBeforeStart) return false;
+        _started = true;
+        if (mounted && route != null && route.isActive) {
+          navigator.removeRoute(route);
+        }
+        return true;
+      },
     );
     var result = switch (type) {
       0 => await importer.directory(true),
