@@ -468,6 +468,10 @@ class _AppSettingsState extends State<AppSettings> {
             );
             try {
               await CacheManager().clear();
+              // Also drop decoded in-memory images so corrupted/black GPU
+              // textures are not reused until process restart (#49).
+              PaintingBinding.instance.imageCache.clear();
+              PaintingBinding.instance.imageCache.clearLiveImages();
               if (context.mounted) {
                 context.showMessage(message: "Cache cleared".tl);
               }

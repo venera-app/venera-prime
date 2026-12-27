@@ -1155,12 +1155,23 @@ class _ComicSourceWidget extends StatefulWidget {
 }
 
 class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
+  static const _kPlaceholderChipRowHeight = 40.0;
+
   late List<String> comicSources;
 
   void onComicSourceChange() {
+    if (!mounted) return;
     setState(() {
       comicSources = ComicSource.all().map((e) => e.name).toList();
     });
+  }
+
+  bool get _hasConfiguredSources {
+    bool nonEmptyList(Object? value) => value is List && value.isNotEmpty;
+    return nonEmptyList(appdata.settings['comicSourceOrder']) ||
+        nonEmptyList(appdata.settings['searchSources']) ||
+        nonEmptyList(appdata.settings['categories']) ||
+        nonEmptyList(appdata.settings['explore_pages']);
   }
 
   @override
@@ -1191,6 +1202,14 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final manager = ComicSourceManager();
+    final hideCount =
+        comicSources.isEmpty &&
+        (manager.isInitializing || manager.hasInitializationError);
+    final reserveChipRow =
+        comicSources.isEmpty &&
+        manager.isInitializing &&
+        _hasConfiguredSources;
     return SliverToBoxAdapter(
       child: Container(
         margin: EdgeInsets.symmetric(
@@ -1217,21 +1236,24 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
                 child: Row(
                   children: [
                     Center(child: Text('Comic Source'.tl, style: ts.s18)),
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
+                    if (!hideCount)
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          comicSources.length.toString(),
+                          style: ts.s12,
+                        ),
                       ),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.secondaryContainer,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        comicSources.length.toString(),
-                        style: ts.s12,
-                      ),
-                    ),
                     const Spacer(),
                     const Icon(Icons.arrow_right),
                   ],
@@ -1259,6 +1281,11 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
                       );
                     }).toList(),
                   ).paddingHorizontal(16).paddingBottom(16),
+                )
+              else if (reserveChipRow)
+                const SizedBox(
+                  width: double.infinity,
+                  height: _kPlaceholderChipRowHeight,
                 ),
               if (_availableUpdates > 0)
                 Container(
