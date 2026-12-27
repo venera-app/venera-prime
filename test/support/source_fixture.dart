@@ -1,12 +1,14 @@
 import 'package:venera/foundation/comic_source/comic_source.dart';
 
 ComicSource sourceFixture({
+  String name = 'Fixture',
+  String key = 'availability-fixture',
   List<ExplorePageData> explore = const [],
   LoadComicFunc? details,
   LoadComicPagesFunc? pages,
 }) => ComicSource(
-  'Fixture',
-  'availability-fixture',
+  name,
+  key,
   null,
   null,
   null,

@@ -101,6 +101,15 @@ class ComicSourceManager with ChangeNotifier, Init {
   bool get hasInitializationError =>
       _initializationState == _ComicSourceInitializationState.error;
 
+  /// Best-effort hint from persisted settings before JS sources finish loading.
+  bool get hasConfiguredSources {
+    bool nonEmptyList(Object? value) => value is List && value.isNotEmpty;
+    return nonEmptyList(appdata.settings['comicSourceOrder']) ||
+        nonEmptyList(appdata.settings['searchSources']) ||
+        nonEmptyList(appdata.settings['categories']) ||
+        nonEmptyList(appdata.settings['explore_pages']);
+  }
+
   void markInitializing() {
     final changed =
         _initializationState != _ComicSourceInitializationState.initializing;

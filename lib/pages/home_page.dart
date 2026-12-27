@@ -1155,6 +1155,8 @@ class _ComicSourceWidget extends StatefulWidget {
 }
 
 class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
+  // Single chip row (24px) + bottom padding (16px); exact wrap height depends
+  // on loaded source names and viewport width.
   static const _kPlaceholderChipRowHeight = 40.0;
 
   late List<String> comicSources;
@@ -1164,14 +1166,6 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
     setState(() {
       comicSources = ComicSource.all().map((e) => e.name).toList();
     });
-  }
-
-  bool get _hasConfiguredSources {
-    bool nonEmptyList(Object? value) => value is List && value.isNotEmpty;
-    return nonEmptyList(appdata.settings['comicSourceOrder']) ||
-        nonEmptyList(appdata.settings['searchSources']) ||
-        nonEmptyList(appdata.settings['categories']) ||
-        nonEmptyList(appdata.settings['explore_pages']);
   }
 
   @override
@@ -1209,7 +1203,7 @@ class _ComicSourceWidgetState extends State<_ComicSourceWidget> {
     final reserveChipRow =
         comicSources.isEmpty &&
         manager.isInitializing &&
-        _hasConfiguredSources;
+        manager.hasConfiguredSources;
     return SliverToBoxAdapter(
       child: Container(
         margin: EdgeInsets.symmetric(
