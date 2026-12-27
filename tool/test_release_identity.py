@@ -57,6 +57,14 @@ class ReleaseIdentityTests(unittest.TestCase):
         self.git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'Fixture')
         self.assertNotEqual(self.check(), 0)
 
+    def test_maintainer_jiezhif_commit_allowed(self):
+        self.env['GIT_AUTHOR_NAME'] = 'JieZhiF'
+        self.env['GIT_AUTHOR_EMAIL'] = 'JieZhiF@users.noreply.github.com'
+        self.env['GIT_COMMITTER_NAME'] = 'JieZhiF'
+        self.env['GIT_COMMITTER_EMAIL'] = 'JieZhiF@users.noreply.github.com'
+        self.git('-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'Fixture')
+        self.assertEqual(self.check(), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -29,12 +29,15 @@ def main() -> None:
     ).splitlines()
     permitted = {
         ("LoliMeoww", "365073665+LoliMeoww@users.noreply.github.com"),
+        ("JieZhiF", "JieZhiF@users.noreply.github.com"),
         ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com"),
     }
     if len(identity) != 4 or any(
         tuple(identity[offset:offset + 2]) not in permitted for offset in (0, 2)
     ):
-        fail("Publishing requires a LoliMeoww or GitHub Actions bot commit identity")
+        fail(
+            "Publishing requires a LoliMeoww, JieZhiF, or GitHub Actions bot commit identity"
+        )
     print("Release actor and commit identity checks passed")
 
 
