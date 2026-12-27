@@ -8,6 +8,7 @@ import 'package:venera/utils/data_sync.dart';
 import '../history.dart';
 import 'base_image_provider.dart';
 import 'history_image_provider.dart' as image_provider;
+import 'local_cover_cache.dart';
 
 class HistoryImageProvider
     extends BaseImageProvider<image_provider.HistoryImageProvider> {
@@ -117,7 +118,14 @@ class HistoryImageProvider
     if (!url.contains('/')) {
       var localComic = LocalManager().find(history.id, history.type);
       if (localComic != null) {
-        return localComic.coverFile.readAsBytes();
+        final data = await readLocalComicCover(
+          localComic,
+          checkStop: checkStop,
+        );
+        if (data != null) {
+          return data;
+        }
+        throw "Error: Cover not found.";
       }
     }
 
@@ -182,4 +190,15 @@ class HistoryImageProvider
 
   @override
   String get key => _key;
+
+  @override
+  String get diskCacheKey {
+    if (!history.cover.contains('/') && LocalManager().isInitialized) {
+      final localComic = LocalManager().find(history.id, history.type);
+      if (localComic != null) {
+        return localComicCoverCacheKey(localComic);
+      }
+    }
+    return super.diskCacheKey;
+  }
 }

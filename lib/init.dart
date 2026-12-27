@@ -177,6 +177,11 @@ Future<void> _scheduleStartupComicSourcesInitialization({
   return _runComicSourcesInitialization(startupGate: gate);
 }
 
+/// Ensures the Android SAF background worker isolate is ready before
+/// issuing `android://` file operations during cold start.
+Future<void> ensureSafInitialized() =>
+    _safInitialization.run(() => SAFTaskWorker().init());
+
 /// Ensures comic sources have finished initializing.
 ///
 /// During startup this waits for the first-frame gate, so source parsing cannot
@@ -253,7 +258,7 @@ Future<void> _initComicSources() => BackgroundTasks.instance.run<void>(
     task.update(total: 3, message: "Preparing source runtime".tl);
     await Future.wait([
       ensureRHttpInitialized(),
-      _safInitialization.run(() => SAFTaskWorker().init()),
+      ensureSafInitialized(),
     ]);
     // JsEngine currently logs some initialization exceptions internally.
     // Verify the bootstrap before declaring readiness, and discard a broken

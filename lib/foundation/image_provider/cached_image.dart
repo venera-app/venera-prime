@@ -7,6 +7,7 @@ import 'package:venera/network/images.dart';
 import 'package:venera/utils/io.dart';
 import 'base_image_provider.dart';
 import 'cached_image.dart' as image_provider;
+import 'local_cover_cache.dart';
 
 class CachedImageProvider
     extends BaseImageProvider<image_provider.CachedImageProvider> {
@@ -66,12 +67,12 @@ class CachedImageProvider
           comicTypeFromSourceKey(sourceKey!),
         );
         if (localComic != null) {
-          var file = localComic.coverFile;
-          if (await file.exists()) {
-            var data = await file.readAsBytes();
-            if (data.isNotEmpty) {
-              return data;
-            }
+          final data = await readLocalComicCover(
+            localComic,
+            checkStop: checkStop,
+          );
+          if (data != null) {
+            return data;
           }
         }
       }

@@ -240,44 +240,101 @@ class SAFTaskWorker {
 
   static SAFTaskWorker? instance;
 
-  late Isolate _isolate;
+  Isolate? _isolate;
   late SendPort _sendPort;
-  final _responsePort = ReceivePort();
+  ReceivePort? _responsePort;
   final _completerMap = <int, Completer>{};
+  bool _initialized = false;
+  int _generation = 0;
+  Future<void>? _initializing;
 
-  Future<void> init() async {
-    final readyPort = ReceivePort();
-    _isolate = await Isolate.spawn(isolateWorker, readyPort.sendPort);
-
-    _sendPort = await readyPort.first as SendPort;
-
-    _responsePort.listen((message) {
-      if (message is List) {
-        final taskId = message[0] as int;
-        final result = message[1];
-        final completer = _completerMap.remove(taskId);
-        if (completer != null) {
-          if (message.length > 2) {
-            completer.completeError(FileSystemException(message[2] as String));
-          } else {
-            completer.complete(result);
-          }
-        }
+  Future<void> init() {
+    if (_initialized) return Future<void>.value();
+    final existing = _initializing;
+    if (existing != null) return existing;
+    final gen = _generation;
+    final future = _initInternal(gen);
+    _initializing = future;
+    return future.whenComplete(() {
+      if (!_initialized && identical(_initializing, future)) {
+        _initializing = null;
       }
     });
   }
 
-  Future<T> runTask<T>(Function func, List<dynamic> args) {
+  Future<void> _initInternal(int gen) async {
+    final readyPort = ReceivePort();
+    final responsePort = ReceivePort();
+    Isolate? isolate;
+    try {
+      isolate = await Isolate.spawn(isolateWorker, readyPort.sendPort);
+      final sendPort = await readyPort.first as SendPort;
+      readyPort.close();
+      if (gen != _generation) {
+        responsePort.close();
+        isolate.kill(priority: Isolate.immediate);
+        return;
+      }
+      responsePort.listen((message) {
+        if (message is List) {
+          final taskId = message[0] as int;
+          final result = message[1];
+          final completer = _completerMap.remove(taskId);
+          if (completer != null) {
+            if (message.length > 2) {
+              completer.completeError(FileSystemException(message[2] as String));
+            } else {
+              completer.complete(result);
+            }
+          }
+        }
+      });
+      _isolate = isolate;
+      _sendPort = sendPort;
+      _responsePort = responsePort;
+      _initialized = true;
+    } catch (_) {
+      responsePort.close();
+      readyPort.close();
+      isolate?.kill(priority: Isolate.immediate);
+      rethrow;
+    }
+  }
+
+  Future<T> runTask<T>(Function func, List<dynamic> args) async {
+    if (!_initialized) {
+      final initializing = _initializing;
+      if (initializing == null) {
+        throw StateError('SAFTaskWorker is not initialized');
+      }
+      await initializing;
+    }
+    final responsePort = _responsePort;
+    if (!_initialized || responsePort == null) {
+      throw StateError('SAFTaskWorker is not initialized');
+    }
     final completer = Completer<T>();
     _completerMap[completer.hashCode] = completer;
 
-    _sendPort.send([completer.hashCode, func, args, _responsePort.sendPort]);
+    _sendPort.send([completer.hashCode, func, args, responsePort.sendPort]);
     return completer.future;
   }
 
   void dispose() {
-    _responsePort.close();
-    _isolate.kill(priority: Isolate.immediate);
+    _generation++;
+    _initialized = false;
+    _initializing = null;
+    _responsePort?.close();
+    _responsePort = null;
+    _isolate?.kill(priority: Isolate.immediate);
+    _isolate = null;
+    final pending = _completerMap.values.toList();
+    _completerMap.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) {
+        completer.completeError(StateError('SAFTaskWorker disposed'));
+      }
+    }
   }
 }
 

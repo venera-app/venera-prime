@@ -616,6 +616,19 @@ bool get hasCustomIOOverrides =>
     IOOverrides.current != null && !_usesAppSafOverrides;
 
 /// Resolve a [File] without synchronous SAF queries when app IO overrides
+/// handle `android://` paths. Returns `null` when an `android://` file cannot
+/// be resolved asynchronously instead of falling back to synchronous `File()`.
+Future<File?> openFileAsyncOrNull(String path) async {
+  if (path.startsWith('file://')) {
+    path = path.substring(7);
+  }
+  if (App.isAndroid && path.startsWith('android://') && _usesAppSafOverrides) {
+    return await AndroidFile.fromPath(path);
+  }
+  return File(path);
+}
+
+/// Resolve a [File] without synchronous SAF queries when app IO overrides
 /// handle `android://` paths.
 Future<File> openFileAsync(String path) async {
   if (path.startsWith('file://')) {

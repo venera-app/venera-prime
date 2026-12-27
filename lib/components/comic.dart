@@ -33,13 +33,13 @@ ImageProvider? _findImageProvider(Comic comic) {
   } else if (comic is ReadLaterComic && comic.type == ComicType.local) {
     final local = LocalManager().find(comic.id, ComicType.local);
     if (local == null) return null;
-    image = FileImage(local.coverFile);
+    image = LocalComicImageProvider(local);
   } else if (resolvedSourceKey == 'local') {
     var localComic = LocalManager().find(comic.id, ComicType.local);
     if (localComic == null) {
       return null;
     }
-    image = FileImage(localComic.coverFile);
+    image = LocalComicImageProvider(localComic);
   } else {
     image = CachedImageProvider(
       comic.cover,

@@ -2,9 +2,9 @@ import 'dart:async' show Future;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:venera/foundation/local.dart';
-import 'package:venera/utils/io.dart';
 import 'base_image_provider.dart';
 import 'local_comic_image.dart' as image_provider;
+import 'local_cover_cache.dart';
 
 class LocalComicImageProvider
     extends BaseImageProvider<image_provider.LocalComicImageProvider> {
@@ -17,47 +17,13 @@ class LocalComicImageProvider
 
   @override
   Future<Uint8List> load(chunkEvents, checkStop) async {
-    File? file = await openFileAsync(
-      FilePath.join(comic.baseDir, comic.cover),
+    final data = await readLocalComicCover(
+      comic,
+      allowDirectoryFallback: true,
+      checkStop: checkStop,
     );
-    if (!await file.exists()) {
-      file = null;
-      // Stored comic directories are relative to the configured local root.
-      var dir = await openDirectoryAsync(comic.baseDir);
-      if (!await dir.exists()) {
-        throw "Error: Comic not found.";
-      }
-      Directory? firstDir;
-      await for (var entity in dir.list()) {
-        if(entity is File) {
-          if(["jpg", "jpeg", "png", "webp", "gif", "jpe", "avif"]
-              .contains(entity.extension.toLowerCase())) {
-            file = entity;
-            break;
-          }
-        } else if(entity is Directory) {
-          firstDir ??= entity;
-        }
-      }
-      if(file == null && firstDir != null) {
-        await for (var entity in firstDir.list()) {
-          if(entity is File) {
-            if(["jpg", "jpeg", "png", "webp", "gif", "jpe", "avif"]
-                .contains(entity.extension.toLowerCase())) {
-              file = entity;
-              break;
-            }
-          }
-        }
-      }
-    }
-    if(file == null) {
+    if (data == null) {
       throw "Error: Cover not found.";
-    }
-    checkStop();
-    var data = await file.readAsBytes();
-    if(data.isEmpty) {
-      throw "Exception: Empty file(${file.path}).";
     }
     return data;
   }
@@ -69,4 +35,7 @@ class LocalComicImageProvider
 
   @override
   String get key => "local${comic.id}${comic.comicType.value}";
+
+  @override
+  String get diskCacheKey => localComicCoverCacheKey(comic);
 }
