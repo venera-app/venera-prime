@@ -106,7 +106,7 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
         if (sources.isEmpty)
           SliverFillRemaining(
             child: ComicSourceManager().isInitializing
-                ? const Center(child: CircularProgressIndicator())
+                ? const DelayedProgressIndicator()
                 : ComicSourceManager().hasInitializationError
                 ? NetworkError(
                     message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",

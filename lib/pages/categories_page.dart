@@ -111,7 +111,7 @@ class _CategoriesPageState extends State<CategoriesPage>
     if (categories.isEmpty) {
       if (ComicSourceManager().isInitializing) {
         return const Material(
-          child: Center(child: CircularProgressIndicator()),
+          child: DelayedProgressIndicator(),
         );
       }
       if (ComicSourceManager().hasInitializationError) {

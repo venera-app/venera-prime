@@ -681,6 +681,8 @@ class SliverSearchBar extends StatefulWidget {
     this.embedded = false,
   });
 
+  static const appBarHeight = _SliverSearchBarDelegate._kAppBarHeight;
+
   final SearchBarController controller;
 
   final void Function(String)? onChanged;

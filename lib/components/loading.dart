@@ -433,3 +433,53 @@ class _FiveDotLoadingAnimationState extends State<FiveDotLoadingAnimation>
     );
   }
 }
+
+/// Defers showing a [CircularProgressIndicator] until [delay] has elapsed so
+/// fast cold-start initialization does not flash a spinner for 1-2 frames.
+class DelayedProgressIndicator extends StatefulWidget {
+  const DelayedProgressIndicator({
+    super.key,
+    this.delay = defaultDelay,
+  });
+
+  static const defaultDelay = Duration(milliseconds: 200);
+
+  final Duration delay;
+
+  @override
+  State<DelayedProgressIndicator> createState() =>
+      _DelayedProgressIndicatorState();
+}
+
+class _DelayedProgressIndicatorState extends State<DelayedProgressIndicator> {
+  Timer? _timer;
+  late bool _visible;
+
+  @override
+  void initState() {
+    super.initState();
+    _visible = widget.delay <= Duration.zero;
+    if (!_visible) {
+      _timer = Timer(widget.delay, () {
+        if (!mounted) return;
+        setState(() {
+          _visible = true;
+        });
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) {
+      return const SizedBox.shrink();
+    }
+    return const Center(child: CircularProgressIndicator());
+  }
+}

@@ -241,7 +241,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
       if (favoriteData == null) {
         if (ComicSourceManager().isInitializing) {
           return const Material(
-            child: Center(child: CircularProgressIndicator()),
+            child: DelayedProgressIndicator(),
           );
         }
         if (ComicSourceManager().hasInitializationError) {

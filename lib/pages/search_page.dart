@@ -32,6 +32,15 @@ class SearchPage extends StatefulWidget {
 }
 
 class _SearchPageState extends State<SearchPage> {
+  static const _kSearchTargetHeaderHeight = 56.0;
+  static const _kSearchChipRowHeight = 40.0;
+  static const _kAggregatedToggleHeight = 56.0;
+  static const _kPlaceholderTargetHeight =
+      _kSearchTargetHeaderHeight +
+      _kSearchChipRowHeight +
+      _kAggregatedToggleHeight;
+  static const _kEmptyTargetHeight = 280.0;
+
   late final SearchBarController controller;
 
   late List<String> searchSources;
@@ -39,6 +48,8 @@ class _SearchPageState extends State<SearchPage> {
   String searchTarget = "";
 
   bool _userSelectedTarget = false;
+
+  bool _animateSearchOptions = false;
 
   SearchPageData? get currentSearchPageData =>
       ComicSource.find(searchTarget)?.searchPageData;
@@ -333,60 +344,19 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (searchSources.isEmpty) {
-      if (ComicSourceManager().isInitializing ||
-          ComicSourceManager().hasInitializationError) {
-        return Scaffold(
-          body: SmoothCustomScrollView(
-            slivers: [
-              SliverSearchBar(
-                controller: controller,
-                onChanged: (s) {
-                  findSuggestions();
-                },
-                focusNode: focusNode,
-              ),
-              if (suggestions.isNotEmpty)
-                buildSuggestions(context)
-              else ...[
-                SliverToBoxAdapter(
-                  child: ComicSourceManager().isInitializing
-                      ? const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 24),
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      : SizedBox(
-                          height: 220,
-                          child: NetworkError(
-                            message:
-                                "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
-                            retry: () {
-                              unawaited(
-                                ensureComicSourcesInitialized().catchError((
-                                  Object error,
-                                  StackTrace stack,
-                                ) {
-                                  Log.error('Search', error, stack);
-                                }),
-                              );
-                            },
-                            withAppbar: false,
-                          ),
-                        ),
-                ),
-                _SearchHistory(openHistory),
-              ],
-            ],
-          ),
-        );
-      }
+    if (searchSources.isEmpty &&
+        !ComicSourceManager().isInitializing &&
+        !ComicSourceManager().hasInitializationError) {
       return Scaffold(
         body: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
-              child: SizedBox(height: 280, child: buildEmpty()),
+              child: SizedBox(
+                height: _kEmptyTargetHeight,
+                child: buildEmpty(),
+              ),
             ),
-            _SearchHistory(openHistory),
+            _SearchHistory(openHistory, key: const ValueKey('search-history')),
           ],
         ),
       );
@@ -407,12 +377,59 @@ class _SearchPageState extends State<SearchPage> {
     if (suggestions.isNotEmpty) {
       yield buildSuggestions(context);
     } else {
-      yield buildSearchTarget();
-      yield SliverAnimatedPaintExtent(
-        duration: const Duration(milliseconds: 200),
-        child: buildSearchOptions(),
-      );
-      yield _SearchHistory(openHistory);
+      if (searchSources.isEmpty) {
+        if (ComicSourceManager().isInitializing) {
+          final configuredCount =
+              (appdata.settings['searchSources'] as List).length;
+          // Exact chip wrapping and searchOptions heights depend on loaded
+          // source metadata; reserve one standard target block when sources
+          // are configured, or match buildEmpty() total height (accounting for
+          // the pinned SliverSearchBar above) when none are.
+          final emptyPlaceholderHeight =
+              (_kEmptyTargetHeight -
+                      SliverSearchBar.appBarHeight -
+                      MediaQuery.of(context).padding.top)
+                  .clamp(0.0, double.infinity);
+          yield SliverToBoxAdapter(
+            child: SizedBox(
+              height: configuredCount > 0
+                  ? _kPlaceholderTargetHeight
+                  : emptyPlaceholderHeight,
+              child: const DelayedProgressIndicator(),
+            ),
+          );
+        } else {
+          yield SliverToBoxAdapter(
+            child: SizedBox(
+              height: 220,
+              child: NetworkError(
+                message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+                retry: () {
+                  unawaited(
+                    ensureComicSourcesInitialized().catchError((
+                      Object error,
+                      StackTrace stack,
+                    ) {
+                      Log.error('Search', error, stack);
+                    }),
+                  );
+                },
+                withAppbar: false,
+              ),
+            ),
+          );
+        }
+      } else {
+        yield buildSearchTarget();
+        final optionsSliver = buildSearchOptions();
+        yield _animateSearchOptions
+            ? SliverAnimatedPaintExtent(
+                duration: const Duration(milliseconds: 200),
+                child: optionsSliver,
+              )
+            : optionsSliver;
+      }
+      yield _SearchHistory(openHistory, key: const ValueKey('search-history'));
     }
   }
 
@@ -458,6 +475,7 @@ class _SearchPageState extends State<SearchPage> {
                     }
                     setState(() {
                       _userSelectedTarget = true;
+                      _animateSearchOptions = true;
                       searchTarget = e.key;
                       useDefaultOptions();
                     });
@@ -486,6 +504,7 @@ class _SearchPageState extends State<SearchPage> {
                 value: aggregatedSearch,
                 onChanged: (value) {
                   setState(() {
+                    _animateSearchOptions = true;
                     aggregatedSearch = value ?? false;
                   });
                 },
@@ -764,7 +783,7 @@ class SearchOptionWidget extends StatelessWidget {
 }
 
 class _SearchHistory extends StatefulWidget {
-  const _SearchHistory(this.search);
+  const _SearchHistory(this.search, {super.key});
 
   final void Function(SearchHistoryEntry) search;
 

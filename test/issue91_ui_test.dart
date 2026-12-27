@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -158,9 +159,12 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.textContaining('No Category Pages'), findsNothing);
         expect(find.textContaining('Please add some sources'), findsNothing);
+
+        await tester.pump(DelayedProgressIndicator.defaultDelay);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         manager.add(source);
         manager.markInitialized();
@@ -194,8 +198,11 @@ void main() {
           const MaterialApp(home: Scaffold(body: CategoriesPage())),
         );
         await tester.pump();
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.textContaining('No Category Pages'), findsNothing);
+
+        await tester.pump(DelayedProgressIndicator.defaultDelay);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         manager.markInitialized();
         await tester.pumpAndSettle();
@@ -236,10 +243,19 @@ void main() {
 
         await tester.pumpWidget(_exploreHost());
         await tester.pump();
+        final exploreStateBefore = tester.state(find.byType(ExplorePage));
 
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.textContaining('No Explore Pages'), findsNothing);
         expect(find.textContaining('Please add some sources'), findsNothing);
+        // Desktop/tablet width must snap straight to the left rail on frame 0
+        // without flashing the mobile top bar / bottom navigation bar.
+        final naviState = tester.state<NaviPaneState>(find.byType(NaviPane));
+        expect(naviState.controller.value, greaterThanOrEqualTo(2.0));
+
+        await tester.pump(DelayedProgressIndicator.defaultDelay);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(tester.state(find.byType(ExplorePage)), same(exploreStateBefore));
 
         manager.add(source);
         manager.markInitialized();
@@ -356,9 +372,12 @@ void main() {
         await tester.pump();
 
         // Must stay on quiet loading, NOT fall back to Overview or wipe folder.
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.byType(NetworkFavoritePage), findsNothing);
         expect(find.byKey(const Key('favorites-overview-menu')), findsNothing);
+
+        await tester.pump(DelayedProgressIndicator.defaultDelay);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         // Once sources finish loading, saved network folder recovers automatically.
         manager.add(source);
@@ -430,6 +449,9 @@ void main() {
         await tester.pump();
 
         expect(find.text('No folders available'), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        await tester.pump(DelayedProgressIndicator.defaultDelay);
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         manager.add(source);
@@ -473,8 +495,10 @@ void main() {
 
         // Must NOT flash No Search Sources, and search bar must accept input immediately.
         expect(find.textContaining('No Search Sources'), findsNothing);
-        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.byType(TextField), findsOneWidget);
+        await tester.pump(DelayedProgressIndicator.defaultDelay);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
         await tester.enterText(find.byType(TextField), 'naruto');
         await tester.pump();
 
@@ -527,6 +551,9 @@ void main() {
           find.text('Select at least one search source'),
           findsNothing,
         );
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        await tester.pump(DelayedProgressIndicator.defaultDelay);
         expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
         manager.add(source);
@@ -1282,6 +1309,203 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.textContaining('Resolved Local Source'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  });
+
+  group('DelayedProgressIndicator & layout stability (#91 review)', () {
+    testWidgets(
+      'stays hidden before delay, reveals after delay, and cancels timer on dispose',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: DelayedProgressIndicator()),
+          ),
+        );
+        await tester.pump();
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        await tester.pump(const Duration(milliseconds: 150));
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        await tester.pump(
+          DelayedProgressIndicator.defaultDelay -
+              const Duration(milliseconds: 150),
+        );
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+        // Unmount before delay elapses must not leave pending timers.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: DelayedProgressIndicator()),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(
+          DelayedProgressIndicator.defaultDelay +
+              const Duration(milliseconds: 50),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'SearchPage skips initial options animation and renders options on first ready frame',
+      (tester) async {
+        final prevSearchSources = appdata.settings['searchSources'];
+        final prevDefaultTarget = appdata.settings['defaultSearchTarget'];
+        final manager = ComicSourceManager();
+        final source = _customSource(
+          name: 'Steady Source',
+          key: 'steady-source',
+          search: SearchPageData(
+            [
+              SearchOptions(
+                LinkedHashMap.of({'a': 'Alpha', 'b': 'Beta'}),
+                'Sort',
+                'select',
+                'a',
+              ),
+            ],
+            (keyword, page, options) async => const Res(<Comic>[], subData: 1),
+            null,
+          ),
+        );
+        appdata.settings['searchSources'] = ['steady-source'];
+        appdata.settings['defaultSearchTarget'] = 'steady-source';
+        manager.resetInitializationStateForTesting(isInitializing: true);
+        addTearDown(() {
+          appdata.settings['searchSources'] = prevSearchSources;
+          appdata.settings['defaultSearchTarget'] = prevDefaultTarget;
+          manager.remove(source.key);
+          manager.resetInitializationStateForTesting();
+        });
+
+        await tester.pumpWidget(const MaterialApp(home: SearchPage()));
+        await tester.pump();
+        final historyBefore = tester.getTopLeft(find.text('Search History'));
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        manager.add(source);
+        manager.markInitialized();
+        await tester.pump();
+        final historyAfter = tester.getTopLeft(find.text('Search History'));
+
+        expect(find.text('Steady Source'), findsOneWidget);
+        // Options appear on the first ready frame (no 200ms expand animation).
+        expect(find.text('Sort'), findsOneWidget);
+        expect(find.text('Alpha'), findsOneWidget);
+        expect(historyAfter.dy, greaterThanOrEqualTo(historyBefore.dy));
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'SearchPage reserves empty height matching buildEmpty when no sources are configured',
+      (tester) async {
+        final prevSearchSources = appdata.settings['searchSources'];
+        final manager = ComicSourceManager();
+        appdata.settings['searchSources'] = <String>[];
+        manager.resetInitializationStateForTesting(isInitializing: true);
+        addTearDown(() {
+          appdata.settings['searchSources'] = prevSearchSources;
+          manager.resetInitializationStateForTesting();
+        });
+
+        await tester.pumpWidget(const MaterialApp(home: SearchPage()));
+        try {
+          await tester.pump();
+          final historyBefore = tester.getTopLeft(find.text('Search History'));
+
+          manager.markInitialized();
+          await tester.pump();
+          final historyAfter = tester.getTopLeft(find.text('Search History'));
+
+          expect(find.textContaining('No Search Sources'), findsOneWidget);
+          expect(historyAfter.dy, historyBefore.dy);
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+        }
+      },
+    );
+
+    testWidgets(
+      'FavoritesOverview reserves network section height while initializing',
+      (tester) async {
+        final root = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('issue91-overview-height-'),
+        ))!;
+        App.dataPath = root.path;
+        App.cachePath = root.path;
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (_) async => root.path,
+        );
+        final prevFavorites = appdata.settings['favorites'];
+        final prevFolder = appdata.implicitData['favoriteFolder'];
+        final localFavs = LocalFavoritesManager();
+        localFavs.close();
+        await tester.runAsync(() => localFavs.init());
+
+        final manager = ComicSourceManager();
+        final sources = [
+          for (var i = 0; i < 4; i++)
+            _customSource(
+              name: 'Net $i',
+              key: 'net-$i',
+              favorite: FavoriteData(
+                key: 'net-$i',
+                title: 'Net Fav $i',
+                multiFolder: false,
+                loadComic: (page, [folder]) async =>
+                    const Res(<Comic>[], subData: 1),
+                loadNext: null,
+              ),
+            ),
+        ];
+        appdata.settings['favorites'] = [for (var i = 0; i < 4; i++) 'net-$i'];
+        appdata.implicitData.remove('favoriteFolder');
+        manager.resetInitializationStateForTesting(isInitializing: true);
+
+        addTearDown(() async {
+          appdata.settings['favorites'] = prevFavorites;
+          if (prevFolder == null) {
+            appdata.implicitData.remove('favoriteFolder');
+          } else {
+            appdata.implicitData['favoriteFolder'] = prevFolder;
+          }
+          for (final s in sources) {
+            manager.remove(s.key);
+          }
+          manager.resetInitializationStateForTesting();
+          localFavs.close();
+          await tester.runAsync(() => root.delete(recursive: true));
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: App.rootNavigatorKey,
+            home: const Scaffold(body: FavoritesPage()),
+          ),
+        );
+        await tester.pump();
+        final loadingIndicator = tester.getRect(
+          find.byType(DelayedProgressIndicator),
+        );
+
+        for (final s in sources) {
+          manager.add(s);
+        }
+        manager.markInitialized();
+        await tester.pumpAndSettle();
+
+        final firstFav = tester.getRect(find.text('Net Fav 0').last);
+        final lastFav = tester.getRect(find.text('Net Fav 3').last);
+        final loadedHeight = lastFav.bottom - firstFav.top;
+        expect(loadingIndicator.height, greaterThanOrEqualTo(loadedHeight));
         await tester.pumpWidget(const SizedBox());
       },
     );

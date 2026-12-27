@@ -174,7 +174,7 @@ class _ExplorePageState extends State<ExplorePage>
     if (pages.isEmpty) {
       if (ComicSourceManager().isInitializing) {
         return const Material(
-          child: Center(child: CircularProgressIndicator()),
+          child: DelayedProgressIndicator(),
         );
       }
       if (ComicSourceManager().hasInitializationError) {

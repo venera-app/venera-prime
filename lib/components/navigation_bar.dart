@@ -158,6 +158,13 @@ class NaviPaneState extends State<NaviPane>
 
   void onRebuild(BuildContext context) {
     double target = targetFormContext(context);
+    if (animationTarget == null) {
+      // Snap to the initial breakpoint on cold start instead of animating from
+      // the mobile bottom-bar layout (0.0) into the tablet/desktop rail.
+      controller.value = target;
+      animationTarget = target;
+      return;
+    }
     if (controller.value != target || animationTarget != target) {
       if (controller.isAnimating) {
         if (animationTarget == target) {
@@ -694,6 +701,8 @@ class _NaviMainViewState extends State<_NaviMainView> {
       children: [
         if (shouldShowAppBar) state.buildTop().paddingTop(context.padding.top),
         Expanded(
+          // Preserve the active page state when shouldShowAppBar toggles.
+          key: const ValueKey('navi-main-expanded'),
           child: MediaQuery.removePadding(
             context: context,
             removeTop: shouldShowAppBar,
