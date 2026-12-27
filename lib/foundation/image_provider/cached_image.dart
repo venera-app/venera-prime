@@ -1,7 +1,7 @@
 import 'dart:async' show Future;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:venera/foundation/comic_type.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/network/images.dart';
 import 'package:venera/utils/io.dart';
@@ -63,7 +63,7 @@ class CachedImageProvider
       if (fallbackToLocalCover && sourceKey != null && cid != null) {
         final localComic = LocalManager().find(
           cid!,
-          ComicType.fromKey(sourceKey!),
+          comicTypeFromSourceKey(sourceKey!),
         );
         if (localComic != null) {
           var file = localComic.coverFile;

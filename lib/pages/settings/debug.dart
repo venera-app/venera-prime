@@ -50,16 +50,44 @@ class DebugPage extends StatefulWidget {
   State<DebugPage> createState() => DebugPageState();
 }
 
+class _CacheDiskBreakdown {
+  const _CacheDiskBreakdown({
+    required this.staging,
+    required this.imageDiskCache,
+    required this.other,
+    required this.otherEntries,
+  });
+
+  final (int, int) staging;
+  final (int, int) imageDiskCache;
+  final (int, int) other;
+  final Map<String, (int, int)> otherEntries;
+
+  (int, int) get total => (
+    staging.$1 + imageDiskCache.$1 + other.$1,
+    staging.$2 + imageDiskCache.$2 + other.$2,
+  );
+
+  _CacheDiskBreakdown withClearedStaging() => _CacheDiskBreakdown(
+    staging: (0, 0),
+    imageDiskCache: imageDiskCache,
+    other: other,
+    otherEntries: otherEntries,
+  );
+}
+
 class DebugPageState extends State<DebugPage> {
+  static const _stagingDirName = 'saf_download_staging';
+  static const _imageDiskCacheDirName = 'cache';
+
   final controller = TextEditingController();
 
   var result = "";
   Timer? _refreshTimer;
   String _defaultPath = "";
-  int? _stagingFiles;
-  int? _stagingBytes;
-  int? _cacheFiles;
-  int? _cacheBytes;
+  (int, int)? _stagingStats;
+  _CacheDiskBreakdown? _diskBreakdown;
+  int _measureGeneration = 0;
   bool _measuringDisk = false;
   bool _cleaningStaging = false;
 
@@ -86,8 +114,15 @@ class DebugPageState extends State<DebugPage> {
     } catch (_) {}
   }
 
-  String get _stagingDirPath =>
-      FilePath.join(App.cachePath, 'saf_download_staging');
+  String get _stagingDirPath => FilePath.join(App.cachePath, _stagingDirName);
+
+  Future<int> _fileLengthSafe(File file) async {
+    try {
+      return await file.length();
+    } catch (_) {
+      return 0;
+    }
+  }
 
   Future<(int, int)> _measureDir(String dirPath) async {
     final dir = Directory(dirPath);
@@ -98,9 +133,7 @@ class DebugPageState extends State<DebugPage> {
       await for (final entity in current.list(followLinks: false)) {
         if (entity is File) {
           files++;
-          try {
-            bytes += await entity.length();
-          } catch (_) {}
+          bytes += await _fileLengthSafe(entity);
         } else if (entity is Directory) {
           await walk(entity);
         }
@@ -113,22 +146,122 @@ class DebugPageState extends State<DebugPage> {
 
   Future<void> _refreshDiskSizes() async {
     if (_measuringDisk) return;
+    final generation = ++_measureGeneration;
     setState(() => _measuringDisk = true);
     try {
-      final staging = await _measureDir(_stagingDirPath);
-      final cache = await _measureDir(App.cachePath);
-      if (!mounted) return;
+      final root = Directory(App.cachePath);
+      var stagingFiles = 0;
+      var stagingBytes = 0;
+      var imageFiles = 0;
+      var imageBytes = 0;
+      var otherFiles = 0;
+      var otherBytes = 0;
+      final otherEntries = <String, (int, int)>{};
+
+      if (await root.exists()) {
+        await for (final entity in root.list(followLinks: false)) {
+          final name = entity.name;
+          final (int files, int bytes) stats;
+          if (entity is File) {
+            stats = (1, await _fileLengthSafe(entity));
+          } else if (entity is Directory) {
+            stats = await _measureDir(entity.path);
+          } else {
+            continue;
+          }
+
+          if (name == _stagingDirName) {
+            stagingFiles += stats.$1;
+            stagingBytes += stats.$2;
+          } else if (name == _imageDiskCacheDirName) {
+            imageFiles += stats.$1;
+            imageBytes += stats.$2;
+          } else {
+            otherFiles += stats.$1;
+            otherBytes += stats.$2;
+            if (stats.$1 > 0 || stats.$2 > 0) {
+              otherEntries[name] = stats;
+            }
+          }
+        }
+      }
+
+      if (!mounted || generation != _measureGeneration) return;
+      final breakdown = _CacheDiskBreakdown(
+        staging: (stagingFiles, stagingBytes),
+        imageDiskCache: (imageFiles, imageBytes),
+        other: (otherFiles, otherBytes),
+        otherEntries: otherEntries,
+      );
       setState(() {
-        _stagingFiles = staging.$1;
-        _stagingBytes = staging.$2;
-        _cacheFiles = cache.$1;
-        _cacheBytes = cache.$2;
+        _stagingStats = breakdown.staging;
+        _diskBreakdown = breakdown;
       });
     } catch (e) {
-      if (mounted) context.showMessage(message: e.toString());
+      if (mounted && generation == _measureGeneration) {
+        context.showMessage(message: e.toString());
+      }
     } finally {
-      if (mounted) setState(() => _measuringDisk = false);
+      if (mounted && generation == _measureGeneration) {
+        setState(() => _measuringDisk = false);
+      }
     }
+  }
+
+  List<MapEntry<String, (int, int)>> _sortedOtherCacheEntries(
+    Map<String, (int, int)> entries,
+  ) {
+    return entries.entries.toList()
+      ..sort((a, b) => b.value.$2.compareTo(a.value.$2));
+  }
+
+  String _formatDiskStatsValue(
+    (int, int)? stats, {
+    String? templateKey,
+  }) {
+    if (stats == null) {
+      return "Tap Measure disk below".tl;
+    }
+    final key = templateKey ?? "@files files / @size";
+    return key.tlParams({
+      'files': stats.$1,
+      'size': bytesToReadableString(stats.$2),
+    });
+  }
+
+  String _describeOtherCacheEntry(String name) {
+    if (name == 'oat_primary') {
+      return "Android runtime cache (safe to ignore)".tl;
+    }
+    if (name == 'image_favorites') {
+      return "Image favorites cache".tl;
+    }
+    if (name == 'updates') {
+      return "App update packages".tl;
+    }
+    if (name.startsWith('archive_staging_')) {
+      return "Archive extraction temp".tl;
+    }
+    if (name == 'cbz_export' || name.startsWith('comics-export-')) {
+      return "Export temp".tl;
+    }
+    if (name == 'import_data_temp' || name.startsWith('restore_')) {
+      return "Import / restore temp".tl;
+    }
+    return name;
+  }
+
+  String _formatOtherCacheSummary(_CacheDiskBreakdown breakdown) {
+    final base = _formatDiskStatsValue(breakdown.other);
+    if (breakdown.other.$1 == 0 || breakdown.otherEntries.isEmpty) {
+      return "$base (${'None'.tl})";
+    }
+    final lines = _sortedOtherCacheEntries(breakdown.otherEntries).map((entry) {
+      final desc = _describeOtherCacheEntry(entry.key);
+      final label = desc == entry.key ? entry.key : "${entry.key} · $desc";
+      return "  - $label: ${_formatDiskStatsValue(entry.value)}";
+    });
+    return "$base\n${lines.join('\n')}";
   }
 
   Future<void> _cleanStagingDir() async {
@@ -154,11 +287,21 @@ class DebugPageState extends State<DebugPage> {
         await dir.delete(recursive: true);
       }
       if (!mounted) return;
+      // Invalidate any in-flight scan started before deletion so it cannot
+      // overwrite the cleared staging counts with stale data.
+      _measureGeneration++;
+      _measuringDisk = false;
+      final hadBreakdown = _diskBreakdown != null;
       setState(() {
-        _stagingFiles = 0;
-        _stagingBytes = 0;
+        _stagingStats = (0, 0);
+        if (_diskBreakdown != null) {
+          _diskBreakdown = _diskBreakdown!.withClearedStaging();
+        }
       });
       context.showMessage(message: "Staging cache cleared.".tl);
+      if (hadBreakdown) {
+        await _refreshDiskSizes();
+      }
     } catch (e) {
       if (mounted) context.showMessage(message: e.toString());
     } finally {
@@ -215,14 +358,27 @@ class DebugPageState extends State<DebugPage> {
       ..writeln(
         "- ImageCache: ${imageCache.currentSize} items, ${bytesToReadableString(imageCache.currentSizeBytes)} / ${bytesToReadableString(imageCache.maximumSizeBytes)}",
       );
-    if (_stagingBytes != null) {
+    if (_stagingStats != null) {
       buf.writeln(
-        "- SAF Staging: $_stagingFiles files, ${bytesToReadableString(_stagingBytes!)}",
+        "- SAF Staging ($_stagingDirName/): ${_stagingStats!.$1} files, ${bytesToReadableString(_stagingStats!.$2)}",
       );
     }
-    if (_cacheBytes != null) {
+    final breakdown = _diskBreakdown;
+    if (breakdown != null) {
       buf.writeln(
-        "- Disk Cache: $_cacheFiles files, ${bytesToReadableString(_cacheBytes!)}",
+        "- Image Disk Cache ($_imageDiskCacheDirName/): ${breakdown.imageDiskCache.$1} files, ${bytesToReadableString(breakdown.imageDiskCache.$2)}",
+      );
+      buf.writeln(
+        "- Other / System Cache: ${breakdown.other.$1} files, ${bytesToReadableString(breakdown.other.$2)}",
+      );
+      for (final entry in _sortedOtherCacheEntries(breakdown.otherEntries)) {
+        buf.writeln(
+          "  - ${entry.key}: ${entry.value.$1} files, ${bytesToReadableString(entry.value.$2)}",
+        );
+      }
+      final total = breakdown.total;
+      buf.writeln(
+        "- Cache Folder Total: ${total.$1} files, ${bytesToReadableString(total.$2)}",
       );
     }
     final metrics = DownloadDebugStats.entries;
@@ -438,12 +594,7 @@ class DebugPageState extends State<DebugPage> {
                 ),
                 _kvRow(
                   "SAF staging cache".tl,
-                  _stagingBytes == null
-                      ? "Tap Measure disk below".tl
-                      : "@files files / @size".tlParams({
-                          'files': _stagingFiles!,
-                          'size': bytesToReadableString(_stagingBytes!),
-                        }),
+                  _formatDiskStatsValue(_stagingStats),
                 ),
                 if (runningTasks.isNotEmpty) ...[
                   const Divider(height: 12),
@@ -533,13 +684,33 @@ class DebugPageState extends State<DebugPage> {
                   }),
                 ),
                 _kvRow(
-                  "Disk cache".tl,
-                  _cacheBytes == null
+                  "Browsing disk cache".tl,
+                  _formatDiskStatsValue(
+                    _diskBreakdown?.imageDiskCache,
+                    templateKey:
+                        "@files files / @size (clear in Settings -> App -> Clear Cache)",
+                  ),
+                ),
+                _kvRow(
+                  "Download staging".tl,
+                  _formatDiskStatsValue(
+                    _diskBreakdown?.staging,
+                    templateKey:
+                        "@files files / @size (clear with Clean staging cache below)",
+                  ),
+                ),
+                _kvRow(
+                  "Other / system files".tl,
+                  _diskBreakdown == null
                       ? "Tap Measure disk below".tl
-                      : "@files files / @size".tlParams({
-                          'files': _cacheFiles!,
-                          'size': bytesToReadableString(_cacheBytes!),
-                        }),
+                      : _formatOtherCacheSummary(_diskBreakdown!),
+                ),
+                _kvRow(
+                  "Cache folder total".tl,
+                  _formatDiskStatsValue(
+                    _diskBreakdown?.total,
+                    templateKey: "@files files / @size (sum of above)",
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Wrap(

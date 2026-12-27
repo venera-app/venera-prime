@@ -5,19 +5,44 @@ import 'package:flutter_qjs/flutter_qjs.dart';
 import 'package:venera/foundation/cache_manager.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/consts.dart';
+import 'package:venera/init.dart';
 import 'package:venera/utils/image.dart';
 import 'package:venera/utils/file_type.dart';
 
 import 'app_dio.dart';
 
 abstract class ImageDownloader {
+  static bool _isCacheableSourceKey(String? sourceKey) =>
+      sourceKey == null || !isUnknownSourceKey(sourceKey);
+
+  static Future<String?> _resolveSourceKey(String? sourceKey) async {
+    if (sourceKey == null ||
+        sourceKey == 'local' ||
+        !isUnknownSourceKey(sourceKey)) {
+      return sourceKey;
+    }
+    if (ComicSourceManager().isInitializing) {
+      try {
+        await ensureComicSourcesInitialized();
+      } catch (_) {
+        // Offline or failed source init should not hang image loads.
+      }
+    }
+    return resolveSourceKeyForComicType(
+      comicTypeFromSourceKey(sourceKey),
+      fallbackSourceKey: sourceKey,
+    );
+  }
+
   static Stream<ImageDownloadProgress> loadThumbnail(
     String url,
     String? sourceKey, [
     String? cid,
   ]) async* {
+    sourceKey = await _resolveSourceKey(sourceKey);
+    final canCache = _isCacheableSourceKey(sourceKey);
     final cacheKey = "$url@$sourceKey${cid != null ? '@$cid' : ''}";
-    final data = await CacheManager().readCache(cacheKey);
+    final data = canCache ? await CacheManager().readCache(cacheKey) : null;
 
     if (data != null) {
       if (detectFileType(data).mime.startsWith('image/')) {
@@ -101,7 +126,9 @@ abstract class ImageDownloader {
       (configs['onResponse'] as JSInvokable).free();
     }
 
-    await CacheManager().writeCache(cacheKey, imageBytes);
+    if (canCache) {
+      await CacheManager().writeCache(cacheKey, imageBytes);
+    }
     yield ImageDownloadProgress(
       currentBytes: imageBytes.length,
       totalBytes: imageBytes.length,
@@ -127,9 +154,15 @@ abstract class ImageDownloader {
     String cid,
     String eid,
   ) async {
-    final key = '$imageKey@$sourceKey@$cid@$eid';
-    _loadingImages.remove(key)?.cancel();
-    await CacheManager().delete(key);
+    final rawKey = '$imageKey@$sourceKey@$cid@$eid';
+    _loadingImages.remove(rawKey)?.cancel();
+    final resolvedSourceKey = await _resolveSourceKey(sourceKey);
+    final resolvedKey = '$imageKey@$resolvedSourceKey@$cid@$eid';
+    if (resolvedKey != rawKey) {
+      _loadingImages.remove(resolvedKey)?.cancel();
+      await CacheManager().delete(resolvedKey);
+    }
+    await CacheManager().delete(rawKey);
   }
 
   /// Load a comic image from the network or cache.
@@ -191,8 +224,12 @@ abstract class ImageDownloader {
     bool useCache = true,
     bool Function()? isCurrent,
   }) async* {
+    sourceKey = await _resolveSourceKey(sourceKey);
+    final canCache = _isCacheableSourceKey(sourceKey);
     final cacheKey = "$imageKey@$sourceKey@$cid@$eid";
-    final data = useCache ? await CacheManager().readCache(cacheKey) : null;
+    final data = useCache && canCache
+        ? await CacheManager().readCache(cacheKey)
+        : null;
 
     if (data != null) {
       if (detectFileType(data).mime.startsWith('image/')) {
@@ -213,7 +250,7 @@ abstract class ImageDownloader {
     if (sourceKey != null) {
       var comicSource = ComicSource.find(sourceKey);
       configs =
-          (await comicSource!.getImageLoadingConfig?.call(
+          (await comicSource?.getImageLoadingConfig?.call(
             imageKey,
             cid,
             eid,
@@ -296,7 +333,7 @@ abstract class ImageDownloader {
             'Image response or processing result is not an image',
           );
         }
-        if (cacheResult && (isCurrent?.call() ?? true)) {
+        if (cacheResult && canCache && (isCurrent?.call() ?? true)) {
           await CacheManager().writeCache(cacheKey, imageData);
         }
         yield ImageDownloadProgress(

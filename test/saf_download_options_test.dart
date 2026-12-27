@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/download_debug_stats.dart';
@@ -146,4 +147,136 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
   });
+
+  testWidgets(
+    'DebugPage separates browsing cache, staging cache, and system files',
+    (tester) async {
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('debug-cache-breakdown-'),
+      ))!;
+      addTearDown(() async {
+        LocalManager().close();
+        await tester.runAsync(() => dir.delete(recursive: true));
+      });
+      App.dataPath = '${dir.path}/data';
+      App.cachePath = '${dir.path}/cache';
+      Directory(App.dataPath).createSync(recursive: true);
+      Directory('${App.cachePath}/cache/0').createSync(recursive: true);
+      File('${App.cachePath}/cache/0/img1').writeAsBytesSync(List.filled(100, 1));
+      File('${App.cachePath}/cache/0/img2').writeAsBytesSync(List.filled(200, 2));
+      Directory('${App.cachePath}/saf_download_staging/task/active')
+          .createSync(recursive: true);
+      File('${App.cachePath}/saf_download_staging/task/active/p0.jpg')
+          .writeAsBytesSync(List.filled(300, 3));
+      Directory('${App.cachePath}/oat_primary/arm64')
+          .createSync(recursive: true);
+      File('${App.cachePath}/oat_primary/arm64/base.art')
+          .writeAsBytesSync(List.filled(400, 4));
+      await ensureTestTranslations();
+      LocalManager().close();
+      await tester.runAsync(() => LocalManager().init());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: App.rootNavigatorKey,
+          locale: const Locale('zh', 'CN'),
+          builder: (context, child) => OverlayWidget(child!),
+          home: const Scaffold(body: DebugPage()),
+        ),
+      );
+      await tester.pump();
+
+      final measureBtn = find.text('Measure disk'.tl);
+      await tester.scrollUntilVisible(
+        measureBtn,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(measureBtn);
+      await tester.pump();
+      await tester.tap(measureBtn);
+      await tester.pump();
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+        if (find.text('Tap Measure disk below'.tl).evaluate().isEmpty) {
+          break;
+        }
+      }
+
+      expect(find.text('Browsing disk cache'.tl), findsOneWidget);
+      expect(find.text('Download staging'.tl), findsOneWidget);
+      expect(find.text('Other / system files'.tl), findsOneWidget);
+      expect(find.text('Cache folder total'.tl), findsOneWidget);
+      final selectableValues = tester
+          .widgetList<SelectableText>(find.byType(SelectableText))
+          .map((w) => w.data ?? '')
+          .toList();
+      expect(
+        selectableValues,
+        contains(contains('oat_primary')),
+        reason: 'Actual SelectableText values: $selectableValues',
+      );
+      expect(
+        selectableValues,
+        contains(contains('Android runtime cache (safe to ignore)'.tl)),
+      );
+      expect(
+        selectableValues,
+        contains(
+          contains(
+            '@files files / @size'.tlParams({'files': 4, 'size': '1000 B'}),
+          ),
+        ),
+      );
+
+      // Cleaning staging should immediately update Download staging & total.
+      final cleanBtn = find.text('Clean staging cache'.tl);
+      await tester.ensureVisible(cleanBtn);
+      await tester.pump();
+      await tester.tap(cleanBtn);
+      await tester.pump();
+      final expectedUpdatedTotal = '@files files / @size'.tlParams({
+        'files': 3,
+        'size': '700 B',
+      });
+      for (var i = 0; i < 40; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump();
+        final current = tester
+            .widgetList<SelectableText>(find.byType(SelectableText))
+            .map((w) => w.data ?? '');
+        if (current.any((s) => s.contains(expectedUpdatedTotal))) {
+          break;
+        }
+      }
+      final updatedValues = tester
+          .widgetList<SelectableText>(find.byType(SelectableText))
+          .map((w) => w.data ?? '')
+          .toList();
+      expect(
+        updatedValues,
+        contains(
+          contains(
+            '@files files / @size'.tlParams({'files': 3, 'size': '700 B'}),
+          ),
+        ),
+        reason: 'Updated SelectableText values: $updatedValues',
+      );
+      expect(
+        updatedValues,
+        contains(
+          '@files files / @size'.tlParams({'files': 0, 'size': '0 B'}),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 4));
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+    },
+  );
 }
