@@ -24,6 +24,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
@@ -47,6 +48,13 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
   private val pageWriters = ThreadPoolExecutor(
     4,
     4,
+    30L,
+    TimeUnit.SECONDS,
+    LinkedBlockingQueue()
+  ).apply { allowCoreThreadTimeOut(true) }
+  private val sizeWorkers = ThreadPoolExecutor(
+    2,
+    2,
     30L,
     TimeUnit.SECONDS,
     LinkedBlockingQueue()
@@ -94,6 +102,24 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
           reply.success(fileMgr.fileSizes(call.arguments as String))
         } catch (e: Exception) {
           reply.error("list_failed", e.message, null)
+        }
+        "directorySize" -> {
+          val path = call.arguments as? String
+          if (path == null) {
+            reply.error("size_failed", "Path is required", null)
+          } else {
+            try {
+              sizeWorkers.execute {
+                try {
+                  reply.success(fileMgr.directorySize(path))
+                } catch (e: Throwable) {
+                  reply.error("size_failed", e.message, null)
+                }
+              }
+            } catch (e: Throwable) {
+              reply.error("size_failed", e.message, null)
+            }
+          }
         }
         "scanComicDirectory" -> try {
           val args = call.arguments as Map<*, *>
@@ -149,6 +175,7 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
   override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
     metadataChannel.setMethodCallHandler(null)
     pageWriters.shutdown()
+    sizeWorkers.shutdownNow()
     fileMgr.shutdown()
     channel.setMethodCallHandler(null)
   }
@@ -188,6 +215,7 @@ class SAFPathWrapper(private val myContext: Context) {
   private val _copyJobs = ConcurrentHashMap<String, CopyJob>()
   private val _copySeq = AtomicInteger(0)
   @Volatile private var _shutdown = false
+  private val _activeSizePools = ConcurrentHashMap.newKeySet<ExecutorService>()
 
   private data class CopyJob(
     val totalFiles: AtomicInteger = AtomicInteger(0),
@@ -412,6 +440,127 @@ class SAFPathWrapper(private val myContext: Context) {
       "rootImages" to rootImages,
       "chapterFirstImages" to HashMap(chapterFirstImages)
     )
+  }
+
+  private fun queryFallbackFileSize(uri: Uri): Long {
+    return try {
+      myContext.contentResolver.openFileDescriptor(uri, "r")?.use {
+        it.statSize.coerceAtLeast(0L)
+      } ?: 0L
+    } catch (_: Exception) {
+      0L
+    }
+  }
+
+  // Sum file sizes recursively via ContentResolver without allocating document
+  // handles or bouncing every file through Dart / SAFTaskWorker.
+  fun directorySize(path: String): Long? {
+    require(path.startsWith(mediaTypePrefix))
+    if (_shutdown) return null
+    val rootUri = resolve(path.removePrefix(mediaTypePrefix)) ?: return null
+    val resolver = myContext.contentResolver
+    if (!isUriDir(rootUri)) {
+      resolver.query(
+        rootUri,
+        arrayOf(DocumentsContract.Document.COLUMN_SIZE),
+        null,
+        null,
+        null
+      )?.use { c ->
+        if (c.moveToFirst() && !c.isNull(0)) {
+          return c.getLong(0).coerceAtLeast(0L)
+        }
+      }
+      return queryFallbackFileSize(rootUri)
+    }
+
+    val totalBytes = AtomicLong(0L)
+    val error = AtomicReference<Throwable?>(null)
+    val visitedIds = ConcurrentHashMap.newKeySet<String>()
+    visitedIds.add(DocumentsContract.getDocumentId(rootUri))
+    var currentLevel = listOf(rootUri)
+    var pool: ExecutorService? = null
+
+    fun scanDir(dirUri: Uri, nextLevel: ConcurrentLinkedQueue<Uri>) {
+      if (_shutdown || error.get() != null) return
+      val childUri = DocumentsContract.buildChildDocumentsUriUsingTree(
+        dirUri,
+        DocumentsContract.getDocumentId(dirUri)
+      )
+      val cursor = resolver.query(
+        childUri,
+        arrayOf(
+          DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+          DocumentsContract.Document.COLUMN_MIME_TYPE,
+          DocumentsContract.Document.COLUMN_SIZE
+        ),
+        null,
+        null,
+        null
+      ) ?: throw IOException("Provider did not return children")
+      cursor.use { c ->
+        while (c.moveToNext()) {
+          if (_shutdown || error.get() != null) return
+          val mime = c.getString(1)
+          if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+            val docId = c.getString(0) ?: throw IOException("Missing document ID")
+            if (visitedIds.add(docId)) {
+              nextLevel.add(DocumentsContract.buildDocumentUriUsingTree(dirUri, docId))
+            }
+          } else if (!c.isNull(2)) {
+            totalBytes.addAndGet(c.getLong(2).coerceAtLeast(0L))
+          } else {
+            val docId = c.getString(0) ?: continue
+            val fileUri = DocumentsContract.buildDocumentUriUsingTree(dirUri, docId)
+            totalBytes.addAndGet(queryFallbackFileSize(fileUri))
+          }
+        }
+      }
+    }
+
+    try {
+      while (currentLevel.isNotEmpty() && !_shutdown && error.get() == null) {
+        val nextLevel = ConcurrentLinkedQueue<Uri>()
+        if (currentLevel.size == 1) {
+          scanDir(currentLevel[0], nextLevel)
+        } else {
+          val workerCount = minOf(4, currentLevel.size)
+          val executor = pool ?: Executors.newFixedThreadPool(4).also {
+            pool = it
+            _activeSizePools.add(it)
+            if (_shutdown) it.shutdownNow()
+          }
+          if (_shutdown) break
+          val workQueue = ConcurrentLinkedQueue(currentLevel)
+          val latch = CountDownLatch(workerCount)
+          for (i in 0 until workerCount) {
+            executor.execute {
+              try {
+                while (!_shutdown && error.get() == null) {
+                  val dir = workQueue.poll() ?: break
+                  scanDir(dir, nextLevel)
+                }
+              } catch (e: Throwable) {
+                error.compareAndSet(null, e)
+              } finally {
+                latch.countDown()
+              }
+            }
+          }
+          latch.await()
+        }
+        currentLevel = nextLevel.toList()
+      }
+    } finally {
+      pool?.let {
+        _activeSizePools.remove(it)
+        it.shutdownNow()
+      }
+    }
+
+    if (_shutdown) return null
+    error.get()?.let { throw it }
+    return totalBytes.get()
   }
 
   fun writeNewPage(parent: Int, name: String, bytes: ByteArray) {
@@ -776,6 +925,8 @@ class SAFPathWrapper(private val myContext: Context) {
 
   fun shutdown() {
     _shutdown = true
+    _activeSizePools.forEach { it.shutdownNow() }
+    _activeSizePools.clear()
     _copyJobs.values.forEach { it.cancelled.set(true) }
     _copyJobs.clear()
     _handles.clear()

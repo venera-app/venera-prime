@@ -426,6 +426,7 @@ class _AppSettingsState extends State<AppSettings> {
                 ),
               );
               if (cancelled) return;
+              LocalComicsPage.clearSizeCache();
               final message = "Found @found comics, @missing missing".tlParams({
                 'found': result.discovered,
                 'missing': result.missing,

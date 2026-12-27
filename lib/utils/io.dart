@@ -267,8 +267,10 @@ class SafComicScanResult {
   }
 }
 
-bool canScanSafComicDirectory(String path) =>
+bool _canUseNativeSafMetadata(String path) =>
     App.isAndroid && path.startsWith('android://') && _usesAppSafOverrides;
+
+bool canScanSafComicDirectory(String path) => _canUseNativeSafMetadata(path);
 
 Future<SafComicScanResult?> scanSafComicDirectory(
   String path,
@@ -283,6 +285,36 @@ Future<SafComicScanResult?> scanSafComicDirectory(
   );
   if (map == null) return null;
   return SafComicScanResult.fromMap(map);
+}
+
+bool canGetSafDirectorySize(String path) => _canUseNativeSafMetadata(path);
+
+Future<int?> getSafDirectorySize(String path) async {
+  final size = await _safMetadataChannel.invokeMethod<num>(
+    'directorySize',
+    path,
+  );
+  return size?.toInt();
+}
+
+Future<int> readDirectorySize(String path) async {
+  if (canGetSafDirectorySize(path)) {
+    final bytes = await getSafDirectorySize(path);
+    if (bytes == null) {
+      throw PathNotFoundException(
+        path,
+        const OSError('SAF directory not found'),
+      );
+    }
+    return bytes;
+  }
+  var bytes = 0;
+  await for (final entity in Directory(
+    path,
+  ).list(recursive: true, followLinks: false)) {
+    if (entity is File) bytes += await entity.length();
+  }
+  return bytes;
 }
 
 Future<void> copyDirectoryToSafNative(

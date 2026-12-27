@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
@@ -24,9 +27,191 @@ enum LocalFavoriteFilter { all, favorited, notFavorited }
 class LocalComicsPage extends StatefulWidget {
   const LocalComicsPage({super.key});
 
+  /// Clears cached comic directory sizes (e.g. for tests or manual refresh).
+  static void clearSizeCache() => _comicSizeCache.clear();
+
+  /// Clears only the in-memory cache so tests can verify cold-restart restore.
+  @visibleForTesting
+  static void clearSizeMemoryCacheForTest() =>
+      _comicSizeCache.clearMemoryOnly();
+
   @override
   State<LocalComicsPage> createState() => _LocalComicsPageState();
 }
+
+const _localComicSizesKey = 'local_comic_sizes';
+
+class _ComicSizeKey {
+  _ComicSizeKey(LocalComic comic)
+    : baseDir = comic.baseDir,
+      createdAtMs = comic.createdAt.millisecondsSinceEpoch,
+      chaptersDigest = sha256
+          .convert(
+            utf8.encode(
+              (List<String>.of(comic.downloadedChapters)..sort()).join('\u0000'),
+            ),
+          )
+          .toString()
+          .substring(0, 16);
+
+  final String baseDir;
+  final int createdAtMs;
+  final String chaptersDigest;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ComicSizeKey &&
+      other.baseDir == baseDir &&
+      other.createdAtMs == createdAtMs &&
+      other.chaptersDigest == chaptersDigest;
+
+  @override
+  int get hashCode => Object.hash(baseDir, createdAtMs, chaptersDigest);
+}
+
+class _LocalComicSizeCache {
+  final _inFlightOrResolved = <_ComicSizeKey, Future<int>>{};
+  final _failedKeys = <_ComicSizeKey>{};
+  Timer? _persistTimer;
+  int _mountedPages = 0;
+  int _generation = 0;
+  bool _dirty = false;
+
+  void onMount() {
+    _mountedPages++;
+  }
+
+  void onDispose() {
+    if (_mountedPages > 0) _mountedPages--;
+    if (_mountedPages == 0) flushPersist();
+  }
+
+  int? _parsePersistedSize(Object? entry, _ComicSizeKey key) {
+    if (entry is List &&
+        entry.length == 3 &&
+        entry[0] == key.createdAtMs &&
+        entry[1] == key.chaptersDigest &&
+        entry[2] is int &&
+        (entry[2] as int) >= 0) {
+      return entry[2] as int;
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _persistedMap() {
+    final raw = appdata.implicitData[_localComicSizesKey];
+    if (raw is Map<String, dynamic>) return raw;
+    if (raw is Map) {
+      final converted = Map<String, dynamic>.from(raw);
+      appdata.implicitData[_localComicSizesKey] = converted;
+      return converted;
+    }
+    final created = <String, dynamic>{};
+    appdata.implicitData[_localComicSizesKey] = created;
+    return created;
+  }
+
+  void _schedulePersist() {
+    _dirty = true;
+    if (_mountedPages == 0) {
+      flushPersist();
+      return;
+    }
+    if (_persistTimer != null) return;
+    _persistTimer = Timer(const Duration(milliseconds: 500), () {
+      _persistTimer = null;
+      if (_dirty) {
+        _dirty = false;
+        appdata.writeImplicitData();
+      }
+    });
+  }
+
+  Future<int> get(LocalComic comic) {
+    final key = _ComicSizeKey(comic);
+    final existing = _inFlightOrResolved[key];
+    if (existing != null) return existing;
+
+    final persistedSize = _parsePersistedSize(_persistedMap()[key.baseDir], key);
+    if (persistedSize != null) {
+      final future = Future<int>.value(persistedSize);
+      _inFlightOrResolved[key] = future;
+      return future;
+    }
+
+    final gen = _generation;
+    late final Future<int> future;
+    future = readDirectorySize(comic.baseDir).then(
+      (bytes) {
+        if (gen == _generation &&
+            identical(_inFlightOrResolved[key], future)) {
+          _failedKeys.remove(key);
+          _persistedMap()[key.baseDir] = [
+            key.createdAtMs,
+            key.chaptersDigest,
+            bytes,
+          ];
+          _schedulePersist();
+        }
+        return bytes;
+      },
+      onError: (Object error, StackTrace stack) {
+        if (gen == _generation &&
+            identical(_inFlightOrResolved[key], future)) {
+          _failedKeys.add(key);
+        }
+        Error.throwWithStackTrace(error, stack);
+      },
+    );
+    _inFlightOrResolved[key] = future;
+    return future;
+  }
+
+  void retryFailedAndPrune(Iterable<LocalComic> allComics) {
+    for (final key in _failedKeys) {
+      _inFlightOrResolved.remove(key);
+    }
+    _failedKeys.clear();
+
+    final activeKeys = {for (final c in allComics) _ComicSizeKey(c)};
+    final activeByDir = {for (final k in activeKeys) k.baseDir: k};
+    _inFlightOrResolved.removeWhere((k, _) => !activeKeys.contains(k));
+
+    final persisted = _persistedMap();
+    var removed = false;
+    persisted.removeWhere((dir, entry) {
+      final active = activeByDir[dir];
+      final keep = active != null && _parsePersistedSize(entry, active) != null;
+      if (!keep) removed = true;
+      return !keep;
+    });
+    if (removed) _schedulePersist();
+  }
+
+  void flushPersist() {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    if (!_dirty) return;
+    _dirty = false;
+    appdata.writeImplicitData();
+  }
+
+  void clearMemoryOnly() {
+    _generation++;
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    _dirty = false;
+    _inFlightOrResolved.clear();
+    _failedKeys.clear();
+  }
+
+  void clear() {
+    clearMemoryOnly();
+    appdata.implicitData.remove(_localComicSizesKey);
+  }
+}
+
+final _comicSizeCache = _LocalComicSizeCache();
 
 class _LocalComicsPageState extends State<LocalComicsPage> {
   late List<LocalComic> comics;
@@ -37,7 +222,6 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   bool uncategorized = false;
   bool customOrder = false;
   LocalFavoriteFilter favoriteFilter = LocalFavoriteFilter.all;
-  final _sizes = <String, Future<int>>{};
 
   String keyword = "";
 
@@ -80,19 +264,19 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
       selectedComics.removeWhere(
         (c, _) => !items.any((v) => v.id == c.id && v.comicType == c.comicType),
       );
-      _sizes.clear();
+      final isFiltered =
+          keyword.isNotEmpty ||
+          uncategorized ||
+          folder != null ||
+          favoriteFilter != LocalFavoriteFilter.all;
+      final allComics = isFiltered
+          ? LocalManager().getComics(LocalSortType.name)
+          : items;
+      _comicSizeCache.retryFailedAndPrune(allComics);
     });
   }
 
-  Future<int> _size(LocalComic comic) async {
-    var bytes = 0;
-    await for (final entity in Directory(
-      comic.baseDir,
-    ).list(recursive: true, followLinks: false)) {
-      if (entity is File) bytes += await entity.length();
-    }
-    return bytes;
-  }
+  Future<int> _sizeFutureFor(LocalComic comic) => _comicSizeCache.get(comic);
 
   Future<void> _openComic(LocalComic comic) async {
     await showDialog<void>(
@@ -291,6 +475,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
 
   @override
   void initState() {
+    _comicSizeCache.onMount();
     var sort = appdata.implicitData["local_sort"] ?? "name";
     sortType = LocalSortType.fromString(sort);
     customOrder = appdata.implicitData['local_custom_order'] == true;
@@ -304,6 +489,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
 
   @override
   void dispose() {
+    _comicSizeCache.onDispose();
     LocalManager().removeListener(update);
     LocalFavoritesManager().removeListener(update);
     ComicSourceManager().removeListener(update);
@@ -746,10 +932,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                 children: [
                   Expanded(child: child),
                   FutureBuilder<int>(
-                    future: _sizes.putIfAbsent(
-                      comic.baseDir,
-                      () => _size(comic),
-                    ),
+                    future: _sizeFutureFor(comic),
                     builder: (context, snapshot) {
                       final sizeText = snapshot.hasData
                           ? bytesToReadableString(snapshot.data!)
