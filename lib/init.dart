@@ -52,7 +52,7 @@ class InitializationFailure {
   });
 }
 
-Future<InitializationFailure?> init() async {
+Future<InitializationFailure?> init({bool waitForFirstFrame = true}) async {
   try {
     await App.init();
   } catch (e, s) {
@@ -104,7 +104,9 @@ Future<InitializationFailure?> init() async {
   );
   CacheManager().setLimitSize(appdata.settings['cacheSize']);
   CacheMaintenanceService.instance.start();
-  final sourcesReady = _scheduleStartupComicSourcesInitialization();
+  final sourcesReady = _scheduleStartupComicSourcesInitialization(
+    waitForFirstFrame: waitForFirstFrame,
+  );
   unawaited(
     sourcesReady.catchError((
       Object error,
@@ -143,48 +145,46 @@ Future<void>? _sourceUpdateCheck;
 bool _sourceManagerAttempted = false;
 bool _followUpdatesRequested = false;
 Completer<void>? _startupSourceInitGate;
-Timer? _startupSourceInitFallbackTimer;
 Future<void> Function()? _comicSourceInitializerOverride;
 
 void _releaseStartupSourceInitGate() {
-  _startupSourceInitFallbackTimer?.cancel();
-  _startupSourceInitFallbackTimer = null;
   final gate = _startupSourceInitGate;
   if (gate != null && !gate.isCompleted) {
     gate.complete();
   }
 }
 
-Future<void> _scheduleStartupComicSourcesInitialization() {
+Future<void> _scheduleStartupComicSourcesInitialization({
+  bool waitForFirstFrame = true,
+}) {
   ComicSourceManager().markInitializing();
   _releaseStartupSourceInitGate();
   final gate = Completer<void>();
   _startupSourceInitGate = gate;
-  try {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+  if (waitForFirstFrame) {
+    try {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _releaseStartupSourceInitGate();
+      });
+    } catch (_) {
       _releaseStartupSourceInitGate();
-    });
-  } catch (_) {
+    }
+  } else {
+    // Headless runs have no frame loop, so they start source initialization
+    // immediately instead of waiting forever for a post-frame callback.
     _releaseStartupSourceInitGate();
-  }
-  if (!gate.isCompleted) {
-    _startupSourceInitFallbackTimer = Timer(
-      const Duration(milliseconds: 50),
-      _releaseStartupSourceInitGate,
-    );
   }
   return _runComicSourcesInitialization(startupGate: gate);
 }
 
 /// Ensures comic sources have finished initializing.
 ///
-/// If startup initialization is waiting for first paint, calling this releases
-/// the gate immediately without sleeping. Concurrent callers share the same
-/// in-flight attempt; if a previous attempt failed, calling this retries it.
-/// In standalone unit tests where [init] was never called and
+/// During startup this waits for the first-frame gate, so source parsing cannot
+/// start while the first frame is still being built. Concurrent callers share
+/// the same in-flight attempt; if a previous attempt failed, calling this
+/// retries it. In standalone unit tests where [init] was never called and
 /// [ComicSourceManager.isReady] is already true, this returns immediately.
 Future<void> ensureComicSourcesInitialized() {
-  _releaseStartupSourceInitGate();
   final manager = ComicSourceManager();
   if (manager.isReady &&
       !manager.isInitializing &&
@@ -217,6 +217,11 @@ Future<void> _runComicSourcesInitialization({Completer<void>? startupGate}) {
       rethrow;
     }
   });
+}
+
+@visibleForTesting
+Future<void> scheduleStartupComicSourcesInitializationForTesting() {
+  return _scheduleStartupComicSourcesInitialization();
 }
 
 @visibleForTesting

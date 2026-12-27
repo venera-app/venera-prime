@@ -13,6 +13,7 @@ import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/history.dart';
+import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/read_later.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/init.dart';
@@ -151,6 +152,35 @@ void main() {
         // Subsequent calls fast-path without re-running initializer.
         await ensureComicSourcesInitialized();
         expect(runs, 2);
+      },
+    );
+
+    testWidgets(
+      'startup source initialization waits for the first frame and ensure cannot bypass it',
+      (tester) async {
+        final manager = ComicSourceManager();
+        var runs = 0;
+        resetComicSourcesInitializationForTesting(
+          initializer: () async {
+            runs++;
+          },
+        );
+
+        final scheduled = scheduleStartupComicSourcesInitializationForTesting();
+        final ensured = ensureComicSourcesInitialized();
+
+        // Time passing without a frame must not start the initializer. The old
+        // 50ms fallback timer would have released the gate here.
+        await tester.binding.delayed(const Duration(milliseconds: 100));
+        expect(runs, 0);
+        expect(manager.isInitializing, isTrue);
+
+        // The first frame's post-frame callback releases the gate.
+        await tester.pumpWidget(const SizedBox());
+        await scheduled;
+        await ensured;
+        expect(runs, 1);
+        expect(manager.isReady, isTrue);
       },
     );
   });
@@ -547,6 +577,45 @@ void main() {
           isFalse,
         );
         expect(navigated, ['shared keyword']);
+      },
+    );
+  });
+
+  group('comic.dart comic type resolution', () {
+    test(
+      'network-downloaded LocalComic keeps its download source type',
+      () {
+        final source = sourceFixture();
+        final type = ComicType.fromKey(source.key);
+        final downloaded = LocalComic(
+          id: 'downloaded-1',
+          title: 'Downloaded Comic',
+          subtitle: 'Author',
+          tags: const [],
+          directory: 'downloaded-1',
+          chapters: null,
+          cover: 'cover.jpg',
+          comicType: type,
+          downloadedChapters: const [],
+          createdAt: DateTime(2026),
+        );
+        final localLibrary = LocalComic(
+          id: 'local-1',
+          title: 'Local Comic',
+          subtitle: 'Author',
+          tags: const [],
+          directory: 'local-1',
+          chapters: null,
+          cover: 'cover.jpg',
+          comicType: ComicType.local,
+          downloadedChapters: const [],
+          createdAt: DateTime(2026),
+        );
+
+        expect(comicTypeForComic(downloaded), type);
+        expect(favoriteItemFromComic(downloaded).type, type);
+        expect(comicTypeForComic(localLibrary), ComicType.local);
+        expect(favoriteItemFromComic(localLibrary).type, ComicType.local);
       },
     );
   });

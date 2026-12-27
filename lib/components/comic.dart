@@ -11,7 +11,9 @@ ComicType comicTypeForComic(Comic comic) {
     return comic.type;
   }
   if (comic is LocalComic) {
-    return ComicType.local;
+    // Network downloads are stored as LocalComic but keep their download
+    // source type. Only local-library entries have ComicType.local.
+    return comic.comicType;
   }
   return comicTypeFromSourceKey(comic.sourceKey);
 }
