@@ -183,6 +183,17 @@ class _RandomComicAction extends StatelessWidget {
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text('Cancel'.tl),
               ),
+              TextButton(
+                onPressed: () {
+                  RandomComicFilter(
+                    collection: collection,
+                    folder: folder,
+                    status: status,
+                  ).save();
+                  Navigator.of(context).pop();
+                },
+                child: Text('Save preferences'.tl),
+              ),
               FilledButton.icon(
                 icon: const Icon(Icons.shuffle),
                 label: Text('Pick'.tl),

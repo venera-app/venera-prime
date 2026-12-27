@@ -347,7 +347,16 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
                         ),
                         onPressed: () => _showFailuresDialog(context),
                       ),
-                    if (task.isError)
+                    if (task.isCancelling)
+                      const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      )
+                    else if (task.isError)
                       IconButton(
                         tooltip: "Retry".tl,
                         icon: const Icon(Icons.refresh),
@@ -422,7 +431,9 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 const SizedBox(height: 4),
-                LinearProgressIndicator(value: widget.task.progress),
+                LinearProgressIndicator(
+                  value: task.isCancelling ? null : widget.task.progress,
+                ),
                 const SizedBox(height: 8),
               ],
             ),

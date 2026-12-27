@@ -290,8 +290,13 @@ void main() {
           await task.flushBatchDirToSafForTest(batchDir.path);
 
           final created = List<String>.from(task.toJson()['createdFiles']);
+          final createdDirs = List<String>.from(
+            task.toJson()['createdDirectories'],
+          );
+          expect(createdDirs, contains('$comicSafRoot/ch2'));
+          expect(createdDirs, isNot(contains('$comicSafRoot/ch1')));
           expect(created, contains('$comicSafRoot/ch1/1.jpg'));
-          expect(created, contains('$comicSafRoot/ch2/0.jpg'));
+          expect(created, isNot(contains('$comicSafRoot/ch2/0.jpg')));
           expect(created, isNot(contains('$comicSafRoot/ch1/0.jpg')));
 
           expect(

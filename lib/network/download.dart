@@ -196,6 +196,8 @@ abstract class DownloadTask with ChangeNotifier {
 
   bool get isPaused;
 
+  bool get isCancelling => false;
+
   bool get isRunning => !isPaused;
 
   bool get isManuallyPaused => _manualPaused;
@@ -513,13 +515,29 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   }) : _chapters = chapters == null ? null : List<String>.from(chapters);
 
   final _createdFiles = <String>{};
+  final _createdDirectories = <String>{};
   bool _cancelled = false;
 
   Future<void> _recordNewFile(File file) async {
-    if (!_createdDownloadDirectory && !await file.exists()) {
+    if (_createdDownloadDirectory) return;
+    if (_createdDirectories.contains(paths.dirname(file.path))) return;
+    if (!await file.exists()) {
       if (_createdFiles.add(file.path)) {
         await LocalManager().saveCurrentDownloadingTasks();
       }
+    }
+  }
+
+  Future<void> _recordNewDirectoryPaths(Iterable<String> dirPaths) async {
+    if (_createdDownloadDirectory) return;
+    var changed = false;
+    for (final dirPath in dirPaths) {
+      if (_createdDirectories.add(dirPath)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      await LocalManager().saveCurrentDownloadingTasks();
     }
   }
 
@@ -527,6 +545,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     if (_createdDownloadDirectory) return;
     var changed = false;
     for (final filePath in filePaths) {
+      if (_createdDirectories.contains(paths.dirname(filePath))) continue;
       if (_createdFiles.add(filePath)) {
         changed = true;
       }
@@ -541,13 +560,17 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     if (_cancelled || _committing) return;
     _cancelled = true;
     _safCopyCancelled = true;
+    _manualPaused = false;
+    _isError = false;
     _retryToken++;
     _prefetchGeneration++;
     _activeImageListRequest = null;
     _activeImageListChapterId = null;
     _requestBackgroundCancellation();
     _isRunning = false;
+    _message = "Cancelling...";
     stopRecorder();
+    notifyListeners();
     unawaited(_cancelAndClean());
   }
 
@@ -572,7 +595,31 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           await dir.delete(recursive: true);
         }
       } else {
-        final affectedChapterDirs = <String>{};
+        // 1. Delete newly created chapter directories in a single recursive
+        // SAF/FS call each, instead of deleting thousands of pages one by one.
+        final createdDirNames = <String>{};
+        for (final dirPath in _createdDirectories) {
+          if (manager.isManagedPath(dirPath) &&
+              paths.equals(paths.dirname(dirPath), root)) {
+            createdDirNames.add(paths.basename(dirPath));
+          }
+        }
+        if (createdDirNames.isNotEmpty && await dir.exists()) {
+          final totalDirs = createdDirNames.length;
+          var deletedDirs = 0;
+          await for (final entity in dir.list(followLinks: false)) {
+            if (entity is Directory && createdDirNames.contains(entity.name)) {
+              await entity.delete(recursive: true);
+              deletedDirs++;
+              _message = "Cancelling... ($deletedDirs/$totalDirs)";
+              notifyListeners();
+            }
+          }
+        }
+
+        // 2. Group remaining individual files by parent directory and list each
+        // parent once to reuse resolved SAF handles without repeated tree walks.
+        final filesByParent = <String, Set<String>>{};
         for (final name in _createdFiles) {
           final parentPath = paths.dirname(name);
           final grandParentPath = paths.dirname(parentPath);
@@ -581,19 +628,29 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           if (!manager.isManagedPath(name) || (!inRoot && !inChapterDir)) {
             continue;
           }
-          final file = await openFileAsync(name);
-          if (await file.exists()) {
-            await file.delete();
-            if (inChapterDir) {
-              affectedChapterDirs.add(parentPath);
+          if (inChapterDir &&
+              createdDirNames.contains(paths.basename(parentPath))) {
+            continue;
+          }
+          (filesByParent[parentPath] ??= <String>{}).add(paths.basename(name));
+        }
+
+        for (final entry in filesByParent.entries) {
+          final parentPath = entry.key;
+          final targetNames = entry.value;
+          final inRoot = paths.equals(parentPath, root);
+          final parentDir = inRoot ? dir : await openDirectoryAsync(parentPath);
+          if (!await parentDir.exists()) continue;
+          var remainingEntries = 0;
+          await for (final entity in parentDir.list(followLinks: false)) {
+            if (entity is File && targetNames.contains(entity.name)) {
+              await entity.delete();
+            } else {
+              remainingEntries++;
             }
           }
-        }
-        for (final dirPath in affectedChapterDirs) {
-          final chapterDir = await openDirectoryAsync(dirPath);
-          if (await chapterDir.exists() &&
-              await chapterDir.list(followLinks: false).isEmpty) {
-            await chapterDir.delete();
+          if (!inRoot && remainingEntries == 0) {
+            await parentDir.delete();
           }
         }
         // Leave an old, unowned partial download marked so refresh skips it.
@@ -1389,13 +1446,13 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
   }
 
-  Future<void> _prepareBatchStagingForSafCopy(
+  Future<Set<String>> _prepareBatchStagingForSafCopy(
     String batchDirPath,
     String safRootPath,
   ) async {
     if (comic?.chapters == null) {
       await _prepareStagingForSafCopy(batchDirPath, safRootPath);
-      return;
+      return const {};
     }
     final safRoot = await openDirectoryAsync(safRootPath);
     final existingSafDirs = <String>{};
@@ -1406,8 +1463,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         }
       }
     }
+    final newChapterDirs = <String>{};
     final batchDir = Directory(batchDirPath);
-    if (!await batchDir.exists()) return;
+    if (!await batchDir.exists()) return newChapterDirs;
     await for (final entity in batchDir.list(followLinks: false)) {
       if (entity is! Directory) continue;
       final chapterDirName = entity.name;
@@ -1415,17 +1473,21 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         final safChapterPath = FilePath.join(safRootPath, chapterDirName);
         await _prepareStagingForSafCopy(entity.path, safChapterPath);
         _existingSafPages.remove(safChapterPath);
+      } else if (await _hasStagingFiles(entity.path)) {
+        newChapterDirs.add(FilePath.join(safRootPath, chapterDirName));
       }
       if (!await _hasStagingFiles(entity.path)) {
         await entity.deleteIgnoreError(recursive: true);
       }
     }
+    return newChapterDirs;
   }
 
   Future<List<String>> _collectStagedSafTargetPaths(
     String batchDirPath,
-    String safRootPath,
-  ) async {
+    String safRootPath, {
+    Set<String> skipChapterDirs = const {},
+  }) async {
     final batchDir = Directory(batchDirPath);
     if (!await batchDir.exists()) return const [];
     final targets = <String>[];
@@ -1434,6 +1496,10 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         targets.add(FilePath.join(safRootPath, entity.name));
       } else if (entity is Directory) {
         final safChapterDir = FilePath.join(safRootPath, entity.name);
+        if (skipChapterDirs.contains(safChapterDir) ||
+            _createdDirectories.contains(safChapterDir)) {
+          continue;
+        }
         await for (final child in entity.list(followLinks: false)) {
           if (child is File) {
             targets.add(FilePath.join(safChapterDir, child.name));
@@ -1498,7 +1564,10 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       if (!await safRoot.exists()) {
         await safRoot.create(recursive: true);
       }
-      await _prepareBatchStagingForSafCopy(batchDirPath, safRootPath);
+      final newChapterDirs = await _prepareBatchStagingForSafCopy(
+        batchDirPath,
+        safRootPath,
+      );
       if (!await _hasStagingFiles(batchDirPath)) {
         await Directory(batchDirPath).deleteIgnoreError(recursive: true);
         return;
@@ -1507,11 +1576,13 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         return;
       }
       if (!_createdDownloadDirectory) {
-        // Record staged targets before copy starts so cancel cleans up
-        // both fully flushed and partially flushed files in existing comics.
+        // Record brand-new chapter dirs for O(1) recursive delete on cancel,
+        // and only record individual files for pre-existing directories.
+        await _recordNewDirectoryPaths(newChapterDirs);
         final stagedTargets = await _collectStagedSafTargetPaths(
           batchDirPath,
           safRootPath,
+          skipChapterDirs: newChapterDirs,
         );
         await _recordNewFilePaths(stagedTargets);
       }
@@ -1958,6 +2029,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           ? Directory(_stagingChapterDirPath(chapterId))
           : await openDirectoryAsync(safDirPath);
       if (!await saveTo.exists()) {
+        if (!chapterStaged &&
+            comic!.chapters != null &&
+            !_createdDownloadDirectory) {
+          await _recordNewDirectoryPaths([saveTo.path]);
+        }
         await saveTo.create(recursive: true);
       }
       var downloadedPages =
@@ -2214,6 +2290,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       "createdDirectory": _createdDownloadDirectory,
       "owner": _ownerToken,
       "createdFiles": _createdFiles.toList(),
+      "createdDirectories": _createdDirectories.toList(),
       "cover": _cover,
       "images": _images,
       "downloadedCount": _downloadedCount,
@@ -2286,6 +2363,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       .._createdFiles.addAll(
         List<String>.from(json["createdFiles"] ?? const []),
       )
+      .._createdDirectories.addAll(
+        List<String>.from(json["createdDirectories"] ?? const []),
+      )
       .._cover = json["cover"]
       .._images = images
       .._plannedChapterIds = planned
@@ -2306,6 +2386,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
 
   @override
   bool get isError => _isError;
+
+  @override
+  bool get isCancelling => _cancelled;
 
   @override
   bool get isPaused => !_isRunning;

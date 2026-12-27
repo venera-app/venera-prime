@@ -991,11 +991,8 @@ class SAFPathWrapper(private val myContext: Context) {
     return try {
     val root = getDocumentUri(descriptor) ?: return -2
 
-    val content = getDirChildrenCount(root)
-    if (content > 0) {
-      if(!recursive) {
-        return -3
-      }
+    if (!recursive && getDirChildrenCount(root) > 0) {
+      return -3
     }
     if (!DocumentsContract.deleteDocument(myContext.contentResolver, root)) {
       return -1
