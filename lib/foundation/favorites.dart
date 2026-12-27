@@ -10,6 +10,7 @@ import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/image_provider/local_favorite_image.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
 import 'package:venera/pages/follow_updates_page.dart';
 import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/tags_translation.dart';
@@ -1411,22 +1412,46 @@ class LocalFavoritesManager with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<int> removeInvalid() => DataSync.runBatched(() async {
-    int count = 0;
-    await Future.microtask(() {
-      var all = allComics();
-      for (var c in all) {
-        var comicSource = c.type.comicSource;
-        if ((c.type == ComicType.local &&
-                LocalManager().find(c.id, c.type) == null) ||
-            (c.type != ComicType.local && comicSource == null)) {
-          deleteComicWithId(c.folder, c.id, c.type);
-          count++;
-        }
+  Future<int> removeInvalid() async {
+    final sourceManager = ComicSourceManager();
+    if (!sourceManager.isReady ||
+        sourceManager.isInitializing ||
+        sourceManager.hasInitializationError) {
+      try {
+        await ensureComicSourcesInitialized();
+      } catch (e, s) {
+        Log.error(
+          'LocalFavorites',
+          'Abort removeInvalid because comic source initialization failed: $e',
+          s,
+        );
+        return 0;
       }
+    }
+    if (!sourceManager.isReady || sourceManager.hasInitializationError) {
+      Log.warning(
+        'LocalFavorites',
+        'Abort removeInvalid because comic sources are not ready',
+      );
+      return 0;
+    }
+    return DataSync.runBatched(() async {
+      int count = 0;
+      await Future.microtask(() {
+        var all = allComics();
+        for (var c in all) {
+          var comicSource = c.type.comicSource;
+          if ((c.type == ComicType.local &&
+                  LocalManager().find(c.id, c.type) == null) ||
+              (c.type != ComicType.local && comicSource == null)) {
+            deleteComicWithId(c.folder, c.id, c.type);
+            count++;
+          }
+        }
+      });
+      return count;
     });
-    return count;
-  });
+  }
 
   Future<void> clearAll() async {
     close();

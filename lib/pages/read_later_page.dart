@@ -4,7 +4,9 @@ import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/local.dart';
+import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/read_later.dart';
+import 'package:venera/init.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
 import 'package:venera/pages/favorites/favorites_page.dart';
 import 'package:venera/utils/translations.dart';
@@ -25,12 +27,19 @@ class _ReadLaterPageState extends State<ReadLaterPage> {
   void initState() {
     super.initState();
     ReadLaterManager().addListener(_update);
+    ComicSourceManager().addListener(_onComicSourcesChanged);
   }
 
   @override
   void dispose() {
     ReadLaterManager().removeListener(_update);
+    ComicSourceManager().removeListener(_onComicSourcesChanged);
     super.dispose();
+  }
+
+  void _onComicSourcesChanged() {
+    if (!mounted) return;
+    setState(() {});
   }
 
   void _update() {
@@ -42,7 +51,15 @@ class _ReadLaterPageState extends State<ReadLaterPage> {
     });
   }
 
-  void _open(ReadLaterComic comic) {
+  ComicSource? _findSourceForComic(ReadLaterComic comic) {
+    final resolvedKey = resolveSourceKeyForComicType(
+      comic.type,
+      fallbackSourceKey: comic.sourceKey,
+    );
+    return ComicSource.find(resolvedKey);
+  }
+
+  Future<void> _open(ReadLaterComic comic) async {
     if (comic.type == ComicType.local) {
       final local = LocalManager().find(comic.id, ComicType.local);
       if (local != null) {
@@ -50,14 +67,24 @@ class _ReadLaterPageState extends State<ReadLaterPage> {
         return;
       }
     }
-    if (ComicSource.find(comic.sourceKey) == null) {
+    var source = _findSourceForComic(comic);
+    if (source == null && !ComicSourceManager().isReady) {
+      try {
+        await ensureComicSourcesInitialized();
+      } catch (error, stack) {
+        Log.error('ReadLater', error, stack);
+      }
+      if (!mounted) return;
+      source = _findSourceForComic(comic);
+    }
+    if (source == null) {
       context.showMessage(message: 'Comic source not found'.tl);
       return;
     }
     context.to(
       () => ComicPage(
         id: comic.id,
-        sourceKey: comic.sourceKey,
+        sourceKey: source!.key,
         cover: comic.cover,
         title: comic.title,
       ),
@@ -180,8 +207,17 @@ class _ReadLaterPageState extends State<ReadLaterPage> {
                   _open(comic as ReadLaterComic);
                 }
               },
-              badgeBuilder: (comic) =>
-                  ComicSource.find(comic.sourceKey)?.name ?? 'Unavailable'.tl,
+              badgeBuilder: (comic) {
+                final item = comic as ReadLaterComic;
+                if (item.type == ComicType.local) {
+                  return 'Local'.tl;
+                }
+                final source =
+                    item.type.comicSource ?? ComicSource.find(item.sourceKey);
+                if (source != null) return source.name;
+                if (ComicSourceManager().isInitializing) return null;
+                return 'Unavailable'.tl;
+              },
               menuBuilder: (comic) => [
                 MenuEntry(
                   icon: Icons.delete_outline,

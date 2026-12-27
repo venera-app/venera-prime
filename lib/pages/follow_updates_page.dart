@@ -6,9 +6,11 @@ import 'package:venera/components/background_tasks.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/favorite_settings.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
 import 'package:venera/utils/data_sync.dart';
 import 'package:venera/utils/translations.dart';
 import '../foundation/global_state.dart';
@@ -236,6 +238,11 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
     });
   }
 
+  void _onComicSourcesChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -244,6 +251,13 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
       sortComics();
       updatedComics = allComics.where((c) => c.hasNewUpdate).toList();
     }
+    ComicSourceManager().addListener(_onComicSourcesChanged);
+  }
+
+  @override
+  void dispose() {
+    ComicSourceManager().removeListener(_onComicSourcesChanged);
+    super.dispose();
   }
 
   @override
@@ -829,7 +843,7 @@ abstract class FollowUpdatesService {
     return !now.isBefore(scheduled);
   }
 
-  static void _check() async {
+  static Future<void> _check() async {
     if (_isChecking) {
       return;
     }
@@ -844,12 +858,35 @@ abstract class FollowUpdatesService {
 
     _isChecking = true;
 
-    while (DataSync().isDownloading) {
-      await Future.delayed(const Duration(milliseconds: 100));
-    }
-
     int updated = 0;
     try {
+      while (DataSync().isDownloading) {
+        if (isCanceled) {
+          return;
+        }
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+
+      if (!ComicSourceManager().isReady) {
+        try {
+          await ensureComicSourcesInitialized();
+        } catch (error, stack) {
+          Log.error('Check Updates', error, stack);
+          return;
+        }
+        if (isCanceled) {
+          return;
+        }
+        if (!ComicSourceManager().isReady ||
+            ComicSourceManager().hasInitializationError) {
+          Log.warning(
+            'Check Updates',
+            'Skipping follow update check: comic sources not ready',
+          );
+          return;
+        }
+      }
+
       await for (var progress in updateFolder(
         folder,
         false,
@@ -869,6 +906,9 @@ abstract class FollowUpdatesService {
       }
     }
   }
+
+  @visibleForTesting
+  static Future<void> runCheckForTesting() => _check();
 
   /// Initialize the checker.
   static void initChecker() {

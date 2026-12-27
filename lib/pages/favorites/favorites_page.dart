@@ -20,6 +20,7 @@ import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/res.dart';
+import 'package:venera/init.dart';
 import 'package:venera/network/cache.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
 import 'package:venera/pages/reader/reader.dart';
@@ -117,6 +118,11 @@ class _FavoritesPageState extends State<FavoritesPage> {
     appdata.writeImplicitData();
   }
 
+  void _onComicSourcesChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   void initState() {
     var data = appdata.implicitData['favoriteFolder'];
@@ -133,7 +139,14 @@ class _FavoritesPageState extends State<FavoritesPage> {
         && !LocalFavoritesManager().existsFolder(folder!)) {
       folder = null;
     }
+    ComicSourceManager().addListener(_onComicSourcesChanged);
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    ComicSourceManager().removeListener(_onComicSourcesChanged);
+    super.dispose();
   }
 
   @override
@@ -226,7 +239,29 @@ class _FavoritesPageState extends State<FavoritesPage> {
     } else {
       var favoriteData = getFavoriteDataOrNull(folder!);
       if (favoriteData == null) {
+        if (ComicSourceManager().isInitializing) {
+          return const Material(
+            child: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (ComicSourceManager().hasInitializationError) {
+          return NetworkError(
+            message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+            retry: () {
+              unawaited(
+                ensureComicSourcesInitialized().catchError((
+                  Object error,
+                  StackTrace stack,
+                ) {
+                  Log.error('Favorites', error, stack);
+                }),
+              );
+            },
+            withAppbar: false,
+          );
+        }
         folder = null;
+        isNetwork = false;
         return buildBody();
       } else {
         return NetworkFavoritePage(favoriteData,

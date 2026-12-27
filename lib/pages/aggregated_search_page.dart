@@ -7,6 +7,8 @@ import "package:venera/components/components.dart";
 import "package:venera/foundation/app.dart";
 import "package:venera/foundation/appdata.dart";
 import "package:venera/foundation/comic_source/comic_source.dart";
+import "package:venera/foundation/log.dart";
+import "package:venera/init.dart";
 import "package:venera/pages/search_result_page.dart";
 import "package:venera/utils/translations.dart";
 
@@ -27,32 +29,47 @@ class AggregatedSearchPage extends StatefulWidget {
 }
 
 class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
-  late final List<ComicSource> sources;
+  List<ComicSource> sources = [];
 
   late final SearchBarController controller;
 
   var _keyword = "";
 
-  @override
-  void initState() {
+  void _resolveSources() {
     var all = ComicSource.all()
         .where((e) => e.searchPageData != null)
         .map((e) => e.key)
         .toList();
     var settings = appdata.settings['searchSources'] as List;
-    var sources = <String>[];
+    var enabled = <String>[];
     for (var source in settings) {
       if (all.contains(source)) {
-        sources.add(source);
+        enabled.add(source);
       }
     }
     final keys = aggregateSelection(
-      sources,
+      enabled,
       appdata.settings['chooseAggregateSources'] == true
           ? appdata.settings['aggregateSources']
           : null,
     );
-    this.sources = keys.map((e) => ComicSource.find(e)!).toList();
+    sources = keys
+        .map((e) => ComicSource.find(e))
+        .whereType<ComicSource>()
+        .toList();
+  }
+
+  void _onComicSourcesChanged() {
+    if (!mounted) return;
+    setState(() {
+      _resolveSources();
+    });
+  }
+
+  @override
+  void initState() {
+    _resolveSources();
+    ComicSourceManager().addListener(_onComicSourcesChanged);
     _keyword = widget.keyword;
     appdata.rememberSearch(
       SearchHistoryEntry(keyword: _keyword, sourceKey: ''),
@@ -76,6 +93,7 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
 
   @override
   void dispose() {
+    ComicSourceManager().removeListener(_onComicSourcesChanged);
     unawaited(appdata.flushSearchProgress());
     super.dispose();
   }
@@ -87,7 +105,24 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
         SliverSearchBar(controller: controller),
         if (sources.isEmpty)
           SliverFillRemaining(
-            child: Center(child: Text('Select at least one search source'.tl)),
+            child: ComicSourceManager().isInitializing
+                ? const Center(child: CircularProgressIndicator())
+                : ComicSourceManager().hasInitializationError
+                ? NetworkError(
+                    message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+                    retry: () {
+                      unawaited(
+                        ensureComicSourcesInitialized().catchError((
+                          Object error,
+                          StackTrace stack,
+                        ) {
+                          Log.error('AggregatedSearch', error, stack);
+                        }),
+                      );
+                    },
+                    withAppbar: false,
+                  )
+                : Center(child: Text('Select at least one search source'.tl)),
           ),
         SliverList(
           key: ValueKey(_keyword),

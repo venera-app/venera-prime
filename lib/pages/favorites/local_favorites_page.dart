@@ -124,8 +124,7 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
       return curComics;
     }
     return curComics.where((comic) {
-      var history =
-          HistoryManager().find(comic.id, ComicType(comic.sourceKey.hashCode));
+      var history = HistoryManager().find(comic.id, comicTypeForComic(comic));
       if (readFilterSelect == "UnCompleted") {
         return history == null || history.page != history.maxPage;
       } else if (readFilterSelect == "Completed") {

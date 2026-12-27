@@ -273,10 +273,12 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
       }
     }
     var comicSource = ComicSource.find(widget.imageFavoritesComic.sourceKey);
+    final sourceLabel = comicSource?.name ??
+        (ComicSourceManager().isInitializing ? null : "Unknown".tl);
     return Row(
       children: [
         Text(
-          "$time | ${comicSource?.name ?? "Unknown"}",
+          sourceLabel == null ? time : "$time | $sourceLabel",
           textAlign: TextAlign.left,
           style: const TextStyle(fontSize: 12.0),
         ).paddingRight(8),

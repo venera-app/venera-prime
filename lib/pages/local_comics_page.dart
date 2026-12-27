@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/local.dart';
@@ -296,6 +297,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     update();
     LocalManager().addListener(update);
     LocalFavoritesManager().addListener(update);
+    ComicSourceManager().addListener(update);
     super.initState();
   }
 
@@ -303,6 +305,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   void dispose() {
     LocalManager().removeListener(update);
     LocalFavoritesManager().removeListener(update);
+    ComicSourceManager().removeListener(update);
     super.dispose();
   }
 
@@ -734,7 +737,10 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   comic.comicType.comicSource?.name ??
                   (comic.comicType == ComicType.local
                       ? 'Local'.tl
-                      : comic.sourceKey);
+                      : (!ComicSourceManager().isReady ||
+                              isUnknownSourceKey(comic.sourceKey)
+                          ? ''
+                          : comic.sourceKey));
               return Column(
                 children: [
                   Expanded(child: child),
@@ -743,16 +749,19 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                       comic.baseDir,
                       () => _size(comic),
                     ),
-                    builder: (context, snapshot) => Text(
-                      '$source · ${snapshot.hasData
+                    builder: (context, snapshot) {
+                      final sizeText = snapshot.hasData
                           ? bytesToReadableString(snapshot.data!)
                           : snapshot.hasError
                           ? "Unavailable".tl
-                          : "…"}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
+                          : "…";
+                      return Text(
+                        source.isEmpty ? sizeText : '$source · $sizeText',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall,
+                      );
+                    },
                   ),
                 ],
               );
@@ -1038,7 +1047,7 @@ Future<void> openComicFolder(LocalComic comic) async {
     Log.error("Open Folder", "Failed to open comic folder: $e", s);
     // Show error message to user
     if (App.rootContext.mounted) {
-      App.rootContext.showMessage(message: "Failed to open folder: $e");
+      App.rootContext.showMessage(message: "${'Failed to open folder'.tl}: $e");
     }
   }
 }

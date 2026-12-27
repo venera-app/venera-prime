@@ -25,6 +25,7 @@ import 'package:venera/utils/chapter_order.dart';
 import 'package:venera/utils/data_sync.dart';
 import 'package:venera/components/chapter_order_button.dart';
 import 'package:venera/foundation/res.dart';
+import 'package:venera/init.dart';
 import 'package:venera/network/download.dart';
 import 'package:venera/network/cache.dart';
 import 'package:venera/pages/favorites/favorites_page.dart';
@@ -88,9 +89,14 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
   bool get isFollowing => followUpdateInfo != null;
 
+  ComicType get _comicType => comicTypeFromSourceKey(widget.sourceKey);
+
+  ComicSource? _resolveComicSource() =>
+      _comicType.comicSource ?? ComicSource.find(widget.sourceKey);
+
   @override
   void refreshLocalFavoriteState() {
-    final type = ComicType(widget.sourceKey.hashCode);
+    final type = _comicType;
     isAddToLocalFav = LocalFavoritesManager().isExist(widget.id, type);
     followUpdateInfo = LocalFavoritesManager().getFollowUpdateInfo(
       widget.id,
@@ -109,10 +115,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
   @override
   void onReadEnd() {
-    history = HistoryManager().find(
-      widget.id,
-      ComicType(widget.sourceKey.hashCode),
-    );
+    history = HistoryManager().find(widget.id, _comicType);
     refreshLocalFavoriteState();
     update();
   }
@@ -130,19 +133,14 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
   @override
   Widget buildError() {
-    final isDownloaded = LocalManager().isDownloaded(
-      widget.id,
-      ComicType.fromKey(widget.sourceKey),
-    );
+    final type = _comicType;
+    final isDownloaded = LocalManager().isDownloaded(widget.id, type);
     Widget? action;
     if (isDownloaded) {
       action = FilledButton.tonal(
         child: Text("Read".tl),
         onPressed: () {
-          final localComic = LocalManager().find(
-            widget.id,
-            ComicType.fromKey(widget.sourceKey),
-          );
+          final localComic = LocalManager().find(widget.id, type);
           if (localComic == null) {
             context.showMessage(message: "Local comic not found".tl);
             return;
@@ -285,15 +283,20 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
       await Future.delayed(const Duration(milliseconds: 200));
       return const Res.error('Local comic');
     }
-    var comicSource = ComicSource.find(widget.sourceKey);
+    var comicSource = _resolveComicSource();
+    if (comicSource == null) {
+      try {
+        await ensureComicSourcesInitialized();
+      } catch (e) {
+        return Res.error(e.toString());
+      }
+      comicSource = _resolveComicSource();
+    }
     if (comicSource == null) {
       return const Res.error('Comic source not found');
     }
     refreshLocalFavoriteState();
-    history = HistoryManager().find(
-      widget.id,
-      ComicType(widget.sourceKey.hashCode),
-    );
+    history = HistoryManager().find(widget.id, _comicType);
     return comicSource.loadComicInfo!(widget.id);
   }
 

@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
 import 'package:venera/pages/ranking_page.dart';
 import 'package:venera/pages/settings/settings_page.dart';
 import 'package:venera/utils/ext.dart';
@@ -25,41 +29,46 @@ class _CategoriesPageState extends State<CategoriesPage>
 
   late TabController controller;
 
-  void onSettingsChanged() {
-    var categories = List.from(
+  List<String> _readCategories() {
+    var configured = List.from(
       appdata.settings["categories"],
     ).whereType<String>().toList();
     var allCategories = ComicSource.all()
         .map((e) => e.categoryData?.key)
-        .where((element) => element != null)
-        .map((e) => e!)
+        .whereType<String>()
         .toList();
-    categories = categories
+    return configured
         .where((element) => allCategories.contains(element))
         .toList();
-    if (!categories.isEqualTo(this.categories)) {
+  }
+
+  void onSettingsChanged() {
+    if (!mounted) return;
+    var next = _readCategories();
+    if (!next.isEqualTo(categories)) {
+      final selectedCategory =
+          categories.isEmpty ? null : categories[controller.index];
+      final selectedIndex = next.indexOf(selectedCategory ?? '');
+      controller.dispose();
       setState(() {
-        this.categories = categories;
+        categories = next;
+        controller = TabController(
+          length: categories.length,
+          initialIndex: selectedIndex < 0 ? 0 : selectedIndex,
+          vsync: this,
+        );
       });
-      controller = TabController(length: categories.length, vsync: this);
+    } else if (categories.isEmpty) {
+      setState(() {});
     }
   }
 
   @override
   void initState() {
     super.initState();
-    var categories = List.from(
-      appdata.settings["categories"],
-    ).whereType<String>().toList();
-    var allCategories = ComicSource.all()
-        .map((e) => e.categoryData?.key)
-        .where((element) => element != null)
-        .map((e) => e!)
-        .toList();
-    this.categories = categories
-        .where((element) => allCategories.contains(element))
-        .toList();
+    categories = _readCategories();
     appdata.settings.addListener(onSettingsChanged);
+    ComicSourceManager().addListener(onSettingsChanged);
     controller = TabController(length: categories.length, vsync: this);
   }
 
@@ -69,9 +78,10 @@ class _CategoriesPageState extends State<CategoriesPage>
 
   @override
   void dispose() {
-    super.dispose();
     controller.dispose();
     appdata.settings.removeListener(onSettingsChanged);
+    ComicSourceManager().removeListener(onSettingsChanged);
+    super.dispose();
   }
 
   Widget buildEmpty() {
@@ -99,6 +109,27 @@ class _CategoriesPageState extends State<CategoriesPage>
   Widget build(BuildContext context) {
     super.build(context);
     if (categories.isEmpty) {
+      if (ComicSourceManager().isInitializing) {
+        return const Material(
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      if (ComicSourceManager().hasInitializationError) {
+        return NetworkError(
+          message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+          retry: () {
+            unawaited(
+              ensureComicSourcesInitialized().catchError((
+                Object error,
+                StackTrace stack,
+              ) {
+                Log.error('Categories', error, stack);
+              }),
+            );
+          },
+          withAppbar: false,
+        );
+      }
       return buildEmpty();
     }
 

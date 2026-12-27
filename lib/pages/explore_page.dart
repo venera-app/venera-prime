@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/global_state.dart';
+import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/res.dart';
+import 'package:venera/init.dart';
 import 'package:venera/pages/comic_source_page.dart';
 import 'package:venera/pages/settings/settings_page.dart';
 import 'package:venera/utils/ext.dart';
@@ -42,6 +46,7 @@ class _ExplorePageState extends State<ExplorePage>
   }
 
   void onSettingsChanged() {
+    if (!mounted) return;
     var explorePages = List<String>.from(appdata.settings["explore_pages"]);
     final definitions = readPageDefinitions();
     explorePages = explorePages.where(definitions.containsKey).toList();
@@ -129,9 +134,11 @@ class _ExplorePageState extends State<ExplorePage>
       );
 
   Tab buildTab(String i) {
-    var comicSource = ComicSource.all()
-        .firstWhere((e) => e.explorePages.any((e) => e.title == i));
-    return Tab(text: i.ts(comicSource.key), key: Key(i));
+    var comicSource = pageDefinitions[i]?.$1;
+    return Tab(
+      text: comicSource != null ? i.ts(comicSource.key) : i,
+      key: Key(i),
+    );
   }
 
   Widget buildBody(String i) => Material(
@@ -165,6 +172,27 @@ class _ExplorePageState extends State<ExplorePage>
   Widget build(BuildContext context) {
     super.build(context);
     if (pages.isEmpty) {
+      if (ComicSourceManager().isInitializing) {
+        return const Material(
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      if (ComicSourceManager().hasInitializationError) {
+        return NetworkError(
+          message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+          retry: () {
+            unawaited(
+              ensureComicSourcesInitialized().catchError((
+                Object error,
+                StackTrace stack,
+              ) {
+                Log.error('Explore', error, stack);
+              }),
+            );
+          },
+          withAppbar: false,
+        );
+      }
       return buildEmpty();
     }
 
@@ -527,10 +555,12 @@ class _MultiPartExplorePageState extends State<_MultiPartExplorePage> {
   }
 
   void storeState() {
+    if (!mounted) return;
     PageStorage.of(context).writeState(context, state);
   }
 
   void refresh() {
+    if (!mounted) return;
     setState(() {
       loading = true;
       message = null;

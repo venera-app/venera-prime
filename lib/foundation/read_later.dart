@@ -21,9 +21,14 @@ class ReadLaterComic implements Comic {
   final String cover;
   @override
   final String description;
-  @override
-  final String sourceKey;
+  final String _storedSourceKey;
   final ComicType type;
+
+  @override
+  String get sourceKey => resolveSourceKeyForComicType(
+    type,
+    fallbackSourceKey: _storedSourceKey,
+  );
 
   ReadLaterComic({
     required this.id,
@@ -32,19 +37,30 @@ class ReadLaterComic implements Comic {
     required this.tags,
     required this.cover,
     required this.description,
-    required this.sourceKey,
+    required String sourceKey,
     required this.type,
-  });
+  }) : _storedSourceKey = resolveSourceKeyForComicType(
+         type,
+         fallbackSourceKey: sourceKey,
+       );
 
-  ReadLaterComic.fromRow(Row row)
-    : id = row['id'] as String,
-      title = row['title'] as String,
-      subtitle = row['subtitle'] as String,
-      tags = List<String>.from(jsonDecode(row['tags'] as String)),
-      cover = row['cover'] as String,
-      description = row['description'] as String? ?? '',
-      sourceKey = row['source_key'] as String,
-      type = ComicType(row['comic_type'] as int);
+  factory ReadLaterComic.fromRow(Row row) {
+    final type = ComicType(row['comic_type'] as int);
+    final rawSourceKey = row['source_key'] as String;
+    return ReadLaterComic(
+      id: row['id'] as String,
+      title: row['title'] as String,
+      subtitle: row['subtitle'] as String,
+      tags: List<String>.from(jsonDecode(row['tags'] as String)),
+      cover: row['cover'] as String,
+      description: row['description'] as String? ?? '',
+      sourceKey: resolveSourceKeyForComicType(
+        type,
+        fallbackSourceKey: rawSourceKey,
+      ),
+      type: type,
+    );
+  }
 
   @override
   int? get maxPage => null;
@@ -205,7 +221,21 @@ class ReadLaterManager with ChangeNotifier {
                ORDER BY added_at DESC;''',
             ['%$keyword%', '%$keyword%', '%$keyword%'],
           );
-    return rows.map(ReadLaterComic.fromRow).toList();
+    final comics = <ReadLaterComic>[];
+    for (final row in rows) {
+      final comic = ReadLaterComic.fromRow(row);
+      final rawSourceKey = row['source_key'] as String;
+      final resolvedSourceKey = comic.sourceKey;
+      if (rawSourceKey != resolvedSourceKey &&
+          !isUnknownSourceKey(resolvedSourceKey)) {
+        _db.execute(
+          'UPDATE read_later SET source_key = ? WHERE id = ? AND comic_type = ?;',
+          [resolvedSourceKey, comic.id, comic.type.value],
+        );
+      }
+      comics.add(comic);
+    }
+    return comics;
   }
 
   bool contains(String id, ComicType type) {
@@ -216,12 +246,8 @@ class ReadLaterManager with ChangeNotifier {
   }
 
   ComicType typeForComic(Comic comic) {
-    if (comic.sourceKey == 'local') return ComicType.local;
-    if (comic.sourceKey.startsWith('Unknown:')) {
-      final value = int.tryParse(comic.sourceKey.substring('Unknown:'.length));
-      if (value != null) return ComicType(value);
-    }
-    return ComicType.fromKey(comic.sourceKey);
+    if (comic is ReadLaterComic) return comic.type;
+    return comicTypeFromSourceKey(comic.sourceKey);
   }
 
   bool containsComic(Comic comic) => contains(comic.id, typeForComic(comic));
@@ -229,6 +255,10 @@ class ReadLaterManager with ChangeNotifier {
   bool add(Comic comic) {
     final type = typeForComic(comic);
     if (contains(comic.id, type)) return false;
+    final resolvedSourceKey = resolveSourceKeyForComicType(
+      type,
+      fallbackSourceKey: comic.sourceKey,
+    );
     _db.execute(
       '''INSERT INTO read_later
          (id, comic_type, source_key, title, subtitle, description, tags, cover, added_at)
@@ -236,7 +266,7 @@ class ReadLaterManager with ChangeNotifier {
       [
         comic.id,
         type.value,
-        comic.sourceKey,
+        resolvedSourceKey,
         comic.title,
         comic.subtitle ?? '',
         comic.description,
@@ -253,6 +283,10 @@ class ReadLaterManager with ChangeNotifier {
     final values = comics.toList();
     if (values.isEmpty) return;
     for (final comic in values) {
+      final resolvedSourceKey = resolveSourceKeyForComicType(
+        comic.type,
+        fallbackSourceKey: comic.sourceKey,
+      );
       _db.execute(
         '''INSERT OR REPLACE INTO read_later
            (id, comic_type, source_key, title, subtitle, description, tags, cover, added_at)
@@ -260,7 +294,7 @@ class ReadLaterManager with ChangeNotifier {
         [
           comic.id,
           comic.type.value,
-          comic.sourceKey,
+          resolvedSourceKey,
           comic.title,
           comic.subtitle,
           comic.description,

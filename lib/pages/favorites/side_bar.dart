@@ -43,14 +43,16 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
     findNetworkFolders();
     appdata.settings.addListener(updateFolders);
     LocalFavoritesManager().addListener(updateFolders);
+    ComicSourceManager().addListener(updateFolders);
     super.initState();
   }
 
   @override
   void dispose() {
-    super.dispose();
     appdata.settings.removeListener(updateFolders);
     LocalFavoritesManager().removeListener(updateFolders);
+    ComicSourceManager().removeListener(updateFolders);
+    super.dispose();
   }
 
   @override

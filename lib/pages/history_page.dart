@@ -21,20 +21,28 @@ class HistoryPage extends StatefulWidget {
 }
 
 class _HistoryPageState extends State<HistoryPage> {
+  void _onComicSourcesChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
   @override
   void initState() {
     HistoryManager().addListener(onUpdate);
+    ComicSourceManager().addListener(_onComicSourcesChanged);
     super.initState();
   }
 
   @override
   void dispose() {
     HistoryManager().removeListener(onUpdate);
+    ComicSourceManager().removeListener(_onComicSourcesChanged);
     scrollController.dispose();
     super.dispose();
   }
 
   void onUpdate() {
+    if (!mounted) return;
     setState(() {
       comics = _filteredHistory();
       if (multiSelectMode) {
@@ -107,16 +115,7 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   void _removeHistory(History comic) {
-    if (comic.sourceKey.startsWith("Unknown")) {
-      HistoryManager().remove(
-        comic.id,
-        ComicType(int.parse(comic.sourceKey.split(':')[1])),
-      );
-    } else if (comic.sourceKey == 'local') {
-      HistoryManager().remove(comic.id, ComicType.local);
-    } else {
-      HistoryManager().remove(comic.id, ComicType(comic.sourceKey.hashCode));
-    }
+    HistoryManager().remove(comic.id, comicTypeForComic(comic));
   }
 
   void _refreshHistory(History comic) {

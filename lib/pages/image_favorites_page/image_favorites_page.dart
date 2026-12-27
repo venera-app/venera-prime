@@ -122,12 +122,14 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
         numFilterList[0];
     updateImageFavorites();
     ImageFavoriteManager().addListener(updateImageFavorites);
+    ComicSourceManager().addListener(update);
     super.initState();
   }
 
   @override
   void dispose() {
     ImageFavoriteManager().removeListener(updateImageFavorites);
+    ComicSourceManager().removeListener(update);
     scrollController.dispose();
     super.dispose();
   }

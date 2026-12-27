@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:venera/utils/search_options.dart';
 import 'dart:convert';
 import 'package:venera/foundation/search_history.dart';
@@ -10,6 +11,8 @@ import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/global_state.dart';
+import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
 import 'package:venera/pages/aggregated_search_page.dart';
 import 'package:venera/pages/search_result_page.dart';
 import 'package:venera/pages/settings/settings_page.dart';
@@ -35,8 +38,10 @@ class _SearchPageState extends State<SearchPage> {
 
   String searchTarget = "";
 
-  SearchPageData get currentSearchPageData =>
-      ComicSource.find(searchTarget)!.searchPageData!;
+  bool _userSelectedTarget = false;
+
+  SearchPageData? get currentSearchPageData =>
+      ComicSource.find(searchTarget)?.searchPageData;
 
   bool aggregatedSearch = false;
   bool get subset => appdata.settings['chooseAggregateSources'] == true;
@@ -66,40 +71,71 @@ class _SearchPageState extends State<SearchPage> {
     if (mounted) setState(() {});
   }
 
-  void search([String? text]) {
+  Future<void> _tryEnsureComicSourcesInitialized() async {
+    try {
+      await ensureComicSourcesInitialized();
+    } catch (error, stack) {
+      Log.error('Search', error, stack);
+    }
+  }
+
+  Future<void> search([String? text]) async {
     final keyword = (text ?? controller.text).trim();
     if (keyword.isEmpty) {
       return;
     }
     if (aggregatedSearch) {
-      if (!canAggregate()) return;
-      context
-          .to(() => AggregatedSearchPage(keyword: keyword))
-          .then((_) => update());
+      if (!(searchSources.isEmpty && !ComicSourceManager().isReady) &&
+          !canAggregate()) {
+        return;
+      }
+      await context.to(() => AggregatedSearchPage(keyword: keyword));
+      if (mounted) update();
     } else {
-      context
-          .to(
-            () => SearchResultPage(
-              text: keyword,
-              sourceKey: searchTarget,
-              options: options,
-            ),
-          )
-          .then((_) => update());
+      if (searchTarget.isEmpty && !ComicSourceManager().isReady) {
+        await _tryEnsureComicSourcesInitialized();
+        if (!mounted) return;
+        findSearchSources();
+      }
+      if (searchTarget.isEmpty) {
+        return;
+      }
+      await context.to(
+        () => SearchResultPage(
+          text: keyword,
+          sourceKey: searchTarget,
+          options: options,
+        ),
+      );
+      if (mounted) update();
     }
   }
 
   Future<void> openHistory(SearchHistoryEntry entry) async {
     if (entry.isLegacy) {
+      if (searchSources.isEmpty && !ComicSourceManager().isReady) {
+        await _tryEnsureComicSourcesInitialized();
+        if (!mounted) return;
+        findSearchSources();
+      }
       if (searchSources.isEmpty) return;
-      search(entry.keyword);
+      await search(entry.keyword);
       return;
     }
     if (entry.isAggregate) {
-      if (!canAggregate()) return;
+      if (!(searchSources.isEmpty && !ComicSourceManager().isReady) &&
+          !canAggregate()) {
+        return;
+      }
       await context.to(() => AggregatedSearchPage(keyword: entry.keyword));
     } else {
-      final source = ComicSource.find(entry.sourceKey!);
+      var source = ComicSource.find(entry.sourceKey!);
+      if (source == null && !ComicSourceManager().isReady) {
+        await _tryEnsureComicSourcesInitialized();
+        if (!mounted) return;
+        findSearchSources();
+        source = ComicSource.find(entry.sourceKey!);
+      }
       if (source?.searchPageData == null) {
         final replacement = await showDialog<String>(
           context: context,
@@ -111,7 +147,7 @@ class _SearchPageState extends State<SearchPage> {
               for (final key in searchSources)
                 SimpleDialogOption(
                   onPressed: () => Navigator.pop(context, key),
-                  child: Text(ComicSource.find(key)!.name),
+                  child: Text(ComicSource.find(key)?.name ?? key),
                 ),
             ],
           ),
@@ -169,7 +205,7 @@ class _SearchPageState extends State<SearchPage> {
       }
     }
 
-    if (!ComicSource.find(searchTarget)!.enableTagsSuggestions) {
+    if (!(ComicSource.find(searchTarget)?.enableTagsSuggestions ?? false)) {
       update();
       return;
     }
@@ -215,16 +251,14 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   void initState() {
-    findSearchSources();
     var defaultSearchTarget = appdata.settings['defaultSearchTarget'];
     if (defaultSearchTarget == "_aggregated_") {
       aggregatedSearch = true;
-    } else if (defaultSearchTarget != null &&
-        searchSources.contains(defaultSearchTarget)) {
-      searchTarget = defaultSearchTarget;
     }
+    findSearchSources();
     controller = SearchBarController(onSearch: search);
     appdata.settings.addListener(updateSearchSourcesIfNeeded);
+    ComicSourceManager().addListener(updateSearchSourcesIfNeeded);
     super.initState();
   }
 
@@ -232,6 +266,7 @@ class _SearchPageState extends State<SearchPage> {
   void dispose() {
     focusNode.dispose();
     appdata.settings.removeListener(updateSearchSourcesIfNeeded);
+    ComicSourceManager().removeListener(updateSearchSourcesIfNeeded);
     super.dispose();
   }
 
@@ -248,15 +283,24 @@ class _SearchPageState extends State<SearchPage> {
       }
     }
     searchSources = sources;
-    if (!searchSources.contains(searchTarget)) {
+    final defaultSearchTarget = appdata.settings['defaultSearchTarget'];
+    if (!_userSelectedTarget &&
+        defaultSearchTarget is String &&
+        defaultSearchTarget != "_aggregated_" &&
+        searchSources.contains(defaultSearchTarget)) {
+      searchTarget = defaultSearchTarget;
+    } else if (!searchSources.contains(searchTarget)) {
       searchTarget = searchSources.firstOrNull ?? "";
     }
   }
 
   void updateSearchSourcesIfNeeded() {
+    if (!mounted) return;
     var old = searchSources;
     findSearchSources();
-    if (old.isEqualTo(searchSources) && !aggregatedSearch) {
+    if (old.isEqualTo(searchSources) &&
+        !aggregatedSearch &&
+        searchSources.isNotEmpty) {
       return;
     }
     setState(() {});
@@ -290,6 +334,52 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     if (searchSources.isEmpty) {
+      if (ComicSourceManager().isInitializing ||
+          ComicSourceManager().hasInitializationError) {
+        return Scaffold(
+          body: SmoothCustomScrollView(
+            slivers: [
+              SliverSearchBar(
+                controller: controller,
+                onChanged: (s) {
+                  findSuggestions();
+                },
+                focusNode: focusNode,
+              ),
+              if (suggestions.isNotEmpty)
+                buildSuggestions(context)
+              else ...[
+                SliverToBoxAdapter(
+                  child: ComicSourceManager().isInitializing
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      : SizedBox(
+                          height: 220,
+                          child: NetworkError(
+                            message:
+                                "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+                            retry: () {
+                              unawaited(
+                                ensureComicSourcesInitialized().catchError((
+                                  Object error,
+                                  StackTrace stack,
+                                ) {
+                                  Log.error('Search', error, stack);
+                                }),
+                              );
+                            },
+                            withAppbar: false,
+                          ),
+                        ),
+                ),
+                _SearchHistory(openHistory),
+              ],
+            ],
+          ),
+        );
+      }
       return Scaffold(
         body: CustomScrollView(
           slivers: [
@@ -328,7 +418,10 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget buildSearchTarget() {
     final active = chosen.toSet();
-    var sources = searchSources.map((e) => ComicSource.find(e)!).toList();
+    var sources = searchSources
+        .map((e) => ComicSource.find(e))
+        .whereType<ComicSource>()
+        .toList();
     return SliverToBoxAdapter(
       child: Container(
         width: double.infinity,
@@ -364,6 +457,7 @@ class _SearchPageState extends State<SearchPage> {
                       return;
                     }
                     setState(() {
+                      _userSelectedTarget = true;
                       searchTarget = e.key;
                       useDefaultOptions();
                     });
@@ -404,7 +498,7 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   void useDefaultOptions() {
-    final searchOptions = currentSearchPageData.searchOptions ?? [];
+    final searchOptions = currentSearchPageData?.searchOptions ?? [];
     options = defaultSearchOptions(searchOptions);
   }
 
@@ -415,7 +509,7 @@ class _SearchPageState extends State<SearchPage> {
 
     var children = <Widget>[];
 
-    final searchOptions = currentSearchPageData.searchOptions ?? [];
+    final searchOptions = currentSearchPageData?.searchOptions ?? [];
     if (searchOptions.length != options.length) {
       useDefaultOptions();
     }

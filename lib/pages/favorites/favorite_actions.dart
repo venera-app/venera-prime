@@ -110,6 +110,17 @@ String? validateFolderName(String newFolderName) {
   return null;
 }
 
+FavoriteItem favoriteItemFromComic(Comic comic) {
+  return FavoriteItem(
+    id: comic.id,
+    name: comic.title,
+    coverPath: comic.cover,
+    author: comic.subtitle ?? '',
+    type: comicTypeForComic(comic),
+    tags: comic.tags ?? [],
+  );
+}
+
 void addFavorite(List<Comic> comics) {
   var folders = LocalFavoritesManager().folderNames;
 
@@ -144,16 +155,7 @@ void addFavorite(List<Comic> comics) {
                       for (var comic in comics) {
                         LocalFavoritesManager().addComic(
                           targetFolder,
-                          FavoriteItem(
-                            id: comic.id,
-                            name: comic.title,
-                            coverPath: comic.cover,
-                            author: comic.subtitle ?? '',
-                            type: ComicType((comic.sourceKey == 'local'
-                                ? 0
-                                : comic.sourceKey.hashCode)),
-                            tags: comic.tags ?? [],
-                          ),
+                          favoriteItemFromComic(comic),
                         );
                       }
                     }),

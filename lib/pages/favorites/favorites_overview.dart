@@ -25,6 +25,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
         .clamp(1, 4);
     appdata.settings.addListener(_update);
     LocalFavoritesManager().addListener(_update);
+    ComicSourceManager().addListener(_update);
     super.initState();
   }
 
@@ -32,6 +33,7 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
   void dispose() {
     appdata.settings.removeListener(_update);
     LocalFavoritesManager().removeListener(_update);
+    ComicSourceManager().removeListener(_update);
     super.dispose();
   }
 
@@ -242,10 +244,39 @@ class _FavoritesOverviewState extends State<_FavoritesOverview> {
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                "No folders available".tl,
-                style: TextStyle(color: context.colorScheme.outline),
-              ),
+              child: ComicSourceManager().isInitializing
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  : ComicSourceManager().hasInitializationError
+                  ? Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+                            style: TextStyle(color: context.colorScheme.error),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            unawaited(
+                              ensureComicSourcesInitialized().catchError((
+                                Object error,
+                                StackTrace stack,
+                              ) {
+                                Log.error('Favorites', error, stack);
+                              }),
+                            );
+                          },
+                          child: Text("Retry".tl),
+                        ),
+                      ],
+                    )
+                  : Text(
+                      "No folders available".tl,
+                      style: TextStyle(color: context.colorScheme.outline),
+                    ),
             ),
           )
         else
