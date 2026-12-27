@@ -222,7 +222,9 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           SliverMainAxisGroup(
             slivers: [
               SwitchListTile(
-                title: Text("Enable device specific settings".tl),
+                title: HighlightedText(
+                  text: "Enable device specific settings".tl,
+                ),
                 value: useDeviceSpecificSettings,
                 onChanged: (b) {
                   setState(() {
@@ -392,9 +394,13 @@ class _ReaderSettingsState extends State<ReaderSettings> {
         ).toSliver(),
         if (comicId == null)
           SwitchListTile(
-            title: Text("Sync white flash setting with WebDAV".tl),
-            subtitle: Text(
-              "Turn off to keep this e-ink preference local to this device.".tl,
+            title: HighlightedText(
+              text: "Sync white flash setting with WebDAV".tl,
+            ),
+            subtitle: HighlightedText(
+              text:
+                  "Turn off to keep this e-ink preference local to this device."
+                      .tl,
             ),
             value: !appdata.isSyncFieldDisabled(_whiteRefreshSettingKey),
             onChanged: (value) {

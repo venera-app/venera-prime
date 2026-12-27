@@ -45,6 +45,7 @@ export 'package:venera/foundation/app_update.dart' show LatestRelease;
 part 'reader.dart';
 part 'explore_settings.dart';
 part 'setting_components.dart';
+part 'settings_search.dart';
 part 'appearance.dart';
 part 'local_favorites.dart';
 part 'app.dart';
@@ -64,6 +65,9 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   int currentPage = -1;
+
+  final _searchController = TextEditingController();
+  String _searchQuery = '';
 
   ColorScheme get colors => Theme.of(context).colorScheme;
 
@@ -98,6 +102,12 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Material(child: buildBody());
   }
@@ -106,7 +116,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (enableTwoViews) {
       return Row(
         children: [
-          SizedBox(width: 280, height: double.infinity, child: buildLeft()),
+          SizedBox(width: 340, height: double.infinity, child: buildLeft()),
           Container(
             height: double.infinity,
             decoration: BoxDecoration(
@@ -119,36 +129,39 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           Expanded(
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 200),
-              transitionBuilder: (child, animation) {
-                return LayoutBuilder(
-                  builder: (context, constrains) {
-                    return AnimatedBuilder(
-                      animation: animation,
-                      builder: (context, _) {
-                        var width = constrains.maxWidth;
-                        var value = animation.isForwardOrCompleted
-                            ? 1 - animation.value
-                            : 1;
-                        var left = width * value;
-                        return Stack(
-                          children: [
-                            Positioned(
-                              top: 0,
-                              bottom: 0,
-                              left: left,
-                              width: width,
-                              child: child,
-                            ),
-                          ],
-                        );
-                      },
-                    );
-                  },
-                );
-              },
-              child: buildRight(),
+            child: SettingsSearchScope(
+              query: _searchQuery,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                transitionBuilder: (child, animation) {
+                  return LayoutBuilder(
+                    builder: (context, constrains) {
+                      return AnimatedBuilder(
+                        animation: animation,
+                        builder: (context, _) {
+                          var width = constrains.maxWidth;
+                          var value = animation.isForwardOrCompleted
+                              ? 1 - animation.value
+                              : 1;
+                          var left = width * value;
+                          return Stack(
+                            children: [
+                              Positioned(
+                                top: 0,
+                                bottom: 0,
+                                left: left,
+                                width: width,
+                                child: child,
+                              ),
+                            ],
+                          );
+                        },
+                      );
+                    },
+                  );
+                },
+                child: buildRight(),
+              ),
             ),
           ),
         ],
@@ -159,6 +172,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget buildLeft() {
+    final hasQuery = _searchQuery.trim().isNotEmpty;
     return Material(
       child: Column(
         children: [
@@ -167,23 +181,192 @@ class _SettingsPageState extends State<SettingsPage> {
             height: 56,
             child: Row(
               children: [
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
                 Tooltip(
-                  message: "Back",
+                  message: "Back".tl,
                   child: IconButton(
                     icon: const Icon(Icons.arrow_back),
                     onPressed: context.pop,
                   ),
                 ),
-                const SizedBox(width: 24),
+                const SizedBox(width: 4),
                 Text("Settings".tl, style: ts.s20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 36,
+                    child: TextField(
+                      key: const Key('settings-search-field'),
+                      controller: _searchController,
+                      onChanged: (value) {
+                        setState(() {
+                          _searchQuery = value;
+                        });
+                      },
+                      textAlignVertical: TextAlignVertical.center,
+                      style: ts.s14,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        filled: true,
+                        fillColor: colors.surfaceContainerHighest.toOpacity(
+                          0.55,
+                        ),
+                        hintText: "Search settings".tl,
+                        hintStyle: ts.s12.copyWith(color: colors.outline),
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                        prefixIconConstraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 36,
+                        ),
+                        suffixIcon: _searchQuery.isEmpty
+                            ? null
+                            : IconButton(
+                                key: const Key('settings-search-clear'),
+                                tooltip: "Clear".tl,
+                                padding: EdgeInsets.zero,
+                                iconSize: 18,
+                                icon: const Icon(Icons.close),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _searchQuery = '';
+                                  });
+                                },
+                              ),
+                        suffixIconConstraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 36,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 8,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(18),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
               ],
             ),
           ),
           const SizedBox(height: 4),
-          Expanded(child: buildCategories()),
+          Expanded(
+            child: hasQuery ? buildSearchResults() : buildCategories(),
+          ),
         ],
       ),
+    );
+  }
+
+  void _openCategory(int id, {String searchQuery = ''}) {
+    if (enableTwoViews) {
+      setState(() => currentPage = id);
+    } else {
+      context.to(
+        () => _SettingsDetailPage(pageIndex: id, searchQuery: searchQuery),
+      );
+    }
+  }
+
+  Widget buildSearchResults() {
+    final results = searchSettingsEntries(_searchQuery);
+    if (results.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.search_off, size: 40, color: colors.outline),
+              const SizedBox(height: 8),
+              Text(
+                "No matching settings".tl,
+                style: ts.s14.copyWith(color: colors.outline),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return ListView.builder(
+      key: const Key('settings-search-results'),
+      padding: EdgeInsets.zero,
+      itemCount: results.length,
+      itemBuilder: (context, index) {
+        final result = results[index];
+        final entry = result.entry;
+        final subtitleText = entry.subtitleKey?.tl;
+        final categoryLabel = entry.categoryKey.tl;
+        return ListTile(
+          dense: enableTwoViews,
+          leading: Icon(icons[entry.categoryIndex], size: 20),
+          title: HighlightedText(
+            text: entry.titleKey.tl,
+            matchedIndices: result.titleMatches,
+            style: ts.s14,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (subtitleText != null)
+                HighlightedText(
+                  text: subtitleText,
+                  matchedIndices: result.subtitleMatches,
+                  style: ts.s12.copyWith(color: colors.onSurfaceVariant),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  HighlightedText(
+                    text: categoryLabel,
+                    matchedIndices: result.categoryMatches,
+                    style: ts.s12.copyWith(color: colors.primary),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (result.matchedAlias != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerHighest.toOpacity(0.6),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: HighlightedText(
+                        text: result.matchedAlias!,
+                        matchedIndices: result.aliasMatches,
+                        style: ts.s12.copyWith(
+                          fontSize: 11,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          onTap: () => _openCategory(
+            entry.categoryIndex,
+            searchQuery: _searchQuery,
+          ),
+        );
+      },
     );
   }
 
@@ -222,13 +405,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ? const EdgeInsets.fromLTRB(8, 0, 8, 0)
             : EdgeInsets.zero,
         child: InkWell(
-          onTap: () {
-            if (enableTwoViews) {
-              setState(() => currentPage = id);
-            } else {
-              context.to(() => _SettingsDetailPage(pageIndex: id));
-            }
-          },
+          onTap: () => _openCategory(id),
           child: content,
         ).paddingVertical(4),
       );
@@ -243,9 +420,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget buildRight() {
     if (currentPage == -1) {
-      return const SizedBox();
+      return const SizedBox(key: ValueKey(-1));
     }
     return Navigator(
+      key: ValueKey(currentPage),
       onGenerateRoute: (settings) {
         return PageRouteBuilder(
           pageBuilder: (context, animation, secondaryAnimation) {
@@ -273,13 +451,19 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 class _SettingsDetailPage extends StatelessWidget {
-  const _SettingsDetailPage({required this.pageIndex});
+  const _SettingsDetailPage({
+    required this.pageIndex,
+    this.searchQuery = '',
+  });
 
   final int pageIndex;
+  final String searchQuery;
 
   @override
   Widget build(BuildContext context) {
-    return Material(child: _buildPage());
+    return Material(
+      child: SettingsSearchScope(query: searchQuery, child: _buildPage()),
+    );
   }
 
   Widget _buildPage() {

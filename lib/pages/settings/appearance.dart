@@ -34,7 +34,7 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
         SliverAppbar(title: Text("Appearance".tl)),
         ListTile(
           leading: const Icon(Icons.dashboard_customize_outlined),
-          title: Text('Customize home'.tl),
+          title: HighlightedText(text: 'Customize home'.tl),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => context.to(() => const HomeLayoutPage()),
         ).toSliver(),
@@ -88,7 +88,7 @@ class _AppearanceSettingsState extends State<AppearanceSettings> {
               appdata.settings['customThemeColor'],
             ),
           ),
-          title: Text('Custom theme color'.tl),
+          title: HighlightedText(text: 'Custom theme color'.tl),
           subtitle: Text(
             themeColorHex(
               resolveThemeColor('custom', appdata.settings['customThemeColor']),

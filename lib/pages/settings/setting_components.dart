@@ -45,8 +45,10 @@ class _SwitchSettingState extends State<_SwitchSetting> {
     assert(value is bool);
 
     return ListTile(
-      title: Text(widget.title),
-      subtitle: widget.subtitle == null ? null : Text(widget.subtitle!),
+      title: HighlightedText(text: widget.title),
+      subtitle: widget.subtitle == null
+          ? null
+          : HighlightedText(text: widget.subtitle!),
       trailing: Switch(
         value: value,
         onChanged: (value) {
@@ -78,6 +80,7 @@ class SelectSetting extends StatelessWidget {
     required this.title,
     required this.settingKey,
     required this.optionTranslation,
+    this.beforeChange,
     this.onChanged,
     this.help,
     this.comicId,
@@ -90,6 +93,8 @@ class SelectSetting extends StatelessWidget {
   final String settingKey;
 
   final Map<String, String> optionTranslation;
+
+  final FutureOr<bool> Function(String newValue)? beforeChange;
 
   final VoidCallback? onChanged;
 
@@ -112,6 +117,7 @@ class SelectSetting extends StatelessWidget {
               title: title,
               settingKey: settingKey,
               optionTranslation: optionTranslation,
+              beforeChange: beforeChange,
               onChanged: onChanged,
               help: help,
               comicId: comicId,
@@ -123,6 +129,7 @@ class SelectSetting extends StatelessWidget {
               title: title,
               settingKey: settingKey,
               optionTranslation: optionTranslation,
+              beforeChange: beforeChange,
               onChanged: onChanged,
               help: help,
               comicId: comicId,
@@ -136,11 +143,12 @@ class SelectSetting extends StatelessWidget {
   }
 }
 
-class _DoubleLineSelectSettings extends StatefulWidget {
-  const _DoubleLineSelectSettings({
+abstract class _SelectSettingBase extends StatefulWidget {
+  const _SelectSettingBase({
     required this.title,
     required this.settingKey,
     required this.optionTranslation,
+    this.beforeChange,
     this.onChanged,
     this.help,
     this.comicId,
@@ -154,6 +162,8 @@ class _DoubleLineSelectSettings extends StatefulWidget {
 
   final Map<String, String> optionTranslation;
 
+  final FutureOr<bool> Function(String newValue)? beforeChange;
+
   final VoidCallback? onChanged;
 
   final String? help;
@@ -163,16 +173,14 @@ class _DoubleLineSelectSettings extends StatefulWidget {
   final String? comicSource;
 
   final bool useDeviceSettings;
-
-  @override
-  State<_DoubleLineSelectSettings> createState() =>
-      _DoubleLineSelectSettingsState();
 }
 
-class _DoubleLineSelectSettingsState extends State<_DoubleLineSelectSettings> {
-  @override
-  Widget build(BuildContext context) {
-    var value = widget.comicId != null
+abstract class _SelectSettingStateBase<T extends _SelectSettingBase>
+    extends State<T> {
+  bool _changing = false;
+
+  dynamic _readValue() {
+    return widget.comicId != null
         ? appdata.settings.getReaderSetting(
             widget.comicId!,
             widget.comicSource!,
@@ -181,46 +189,107 @@ class _DoubleLineSelectSettingsState extends State<_DoubleLineSelectSettings> {
         : widget.useDeviceSettings
         ? appdata.settings.getDeviceReaderSetting(widget.settingKey)
         : appdata.settings[widget.settingKey];
+  }
+
+  Future<void> _applySelection(String newValue) async {
+    final currentValue = _readValue();
+    if (newValue == currentValue || _changing) return;
+    if (widget.beforeChange != null) {
+      _changing = true;
+      bool allowed;
+      try {
+        allowed = await widget.beforeChange!(newValue);
+      } finally {
+        _changing = false;
+      }
+      if (!allowed || !mounted) return;
+    }
+    setState(() {
+      if (widget.comicId != null) {
+        appdata.settings.setReaderSetting(
+          widget.comicId!,
+          widget.comicSource!,
+          widget.settingKey,
+          newValue,
+        );
+      } else if (widget.useDeviceSettings) {
+        appdata.settings.setDeviceReaderSetting(widget.settingKey, newValue);
+      } else {
+        appdata.settings[widget.settingKey] = newValue;
+      }
+    });
+    unawaited(appdata.saveData());
+    widget.onChanged?.call();
+  }
+
+  Widget _buildTitleRow(BuildContext context) {
+    return Row(
+      children: [
+        Flexible(child: HighlightedText(text: widget.title)),
+        const SizedBox(width: 4),
+        if (widget.help != null)
+          Button.icon(
+            size: 18,
+            icon: const Icon(Icons.help_outline),
+            onPressed: () {
+              showDialog(
+                context: context,
+                builder: (context) {
+                  return ContentDialog(
+                    title: "Help".tl,
+                    content: Text(
+                      widget.help!,
+                    ).paddingHorizontal(16).fixWidth(double.infinity),
+                    actions: [
+                      Button.filled(
+                        onPressed: context.pop,
+                        child: Text("OK".tl),
+                      ),
+                    ],
+                  );
+                },
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+class _DoubleLineSelectSettings extends _SelectSettingBase {
+  const _DoubleLineSelectSettings({
+    required super.title,
+    required super.settingKey,
+    required super.optionTranslation,
+    super.beforeChange,
+    super.onChanged,
+    super.help,
+    super.comicId,
+    super.comicSource,
+    super.useDeviceSettings = false,
+  });
+
+  @override
+  State<_DoubleLineSelectSettings> createState() =>
+      _DoubleLineSelectSettingsState();
+}
+
+class _DoubleLineSelectSettingsState
+    extends _SelectSettingStateBase<_DoubleLineSelectSettings> {
+  @override
+  Widget build(BuildContext context) {
+    var value = _readValue();
 
     return ListTile(
-      title: Row(
-        children: [
-          Flexible(child: Text(widget.title)),
-          const SizedBox(width: 4),
-          if (widget.help != null)
-            Button.icon(
-              size: 18,
-              icon: const Icon(Icons.help_outline),
-              onPressed: () {
-                showDialog(
-                  context: context,
-                  builder: (context) {
-                    return ContentDialog(
-                      title: "Help".tl,
-                      content: Text(
-                        widget.help!,
-                      ).paddingHorizontal(16).fixWidth(double.infinity),
-                      actions: [
-                        Button.filled(
-                          onPressed: context.pop,
-                          child: Text("OK".tl),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
-            ),
-        ],
-      ),
-      subtitle: Text(widget.optionTranslation[value] ?? "None"),
+      title: _buildTitleRow(context),
+      subtitle: HighlightedText(text: widget.optionTranslation[value] ?? "None"),
       trailing: const Icon(Icons.arrow_drop_down),
-      onTap: () {
+      onTap: () async {
         var renderBox = context.findRenderObject() as RenderBox;
         var offset = renderBox.localToGlobal(Offset.zero);
         var size = renderBox.size;
         var rect = offset & size;
-        showMenu(
+        final selected = await showMenu<String>(
           elevation: 3,
           color: context.brightness == Brightness.light
               ? const Color(0xFFF6F6F6)
@@ -232,140 +301,55 @@ class _DoubleLineSelectSettingsState extends State<_DoubleLineSelectSettings> {
           ),
           items: widget.optionTranslation.keys
               .map(
-                (key) => PopupMenuItem(
+                (key) => PopupMenuItem<String>(
                   value: key,
                   height: App.isMobile ? 46 : 40,
                   child: Text(widget.optionTranslation[key]!),
                 ),
               )
               .toList(),
-        ).then((value) {
-          if (value != null) {
-            setState(() {
-              if (widget.comicId != null) {
-                appdata.settings.setReaderSetting(
-                  widget.comicId!,
-                  widget.comicSource!,
-                  widget.settingKey,
-                  value,
-                );
-              } else if (widget.useDeviceSettings) {
-                appdata.settings.setDeviceReaderSetting(
-                  widget.settingKey,
-                  value,
-                );
-              } else {
-                appdata.settings[widget.settingKey] = value;
-              }
-            });
-            appdata.saveData();
-            widget.onChanged?.call();
-          }
-        });
+        );
+        if (selected != null && mounted) {
+          await _applySelection(selected);
+        }
       },
     );
   }
 }
 
-class _EndSelectorSelectSetting extends StatefulWidget {
+class _EndSelectorSelectSetting extends _SelectSettingBase {
   const _EndSelectorSelectSetting({
-    required this.title,
-    required this.settingKey,
-    required this.optionTranslation,
-    this.onChanged,
-    this.help,
-    this.comicId,
-    this.comicSource,
-    this.useDeviceSettings = false,
+    required super.title,
+    required super.settingKey,
+    required super.optionTranslation,
+    super.beforeChange,
+    super.onChanged,
+    super.help,
+    super.comicId,
+    super.comicSource,
+    super.useDeviceSettings = false,
   });
-
-  final String title;
-
-  final String settingKey;
-
-  final Map<String, String> optionTranslation;
-
-  final VoidCallback? onChanged;
-
-  final String? help;
-
-  final String? comicId;
-
-  final String? comicSource;
-
-  final bool useDeviceSettings;
 
   @override
   State<_EndSelectorSelectSetting> createState() =>
       _EndSelectorSelectSettingState();
 }
 
-class _EndSelectorSelectSettingState extends State<_EndSelectorSelectSetting> {
+class _EndSelectorSelectSettingState
+    extends _SelectSettingStateBase<_EndSelectorSelectSetting> {
   @override
   Widget build(BuildContext context) {
     var options = widget.optionTranslation;
-    var value = widget.comicId != null
-        ? appdata.settings.getReaderSetting(
-            widget.comicId!,
-            widget.comicSource!,
-            widget.settingKey,
-          )
-        : widget.useDeviceSettings
-        ? appdata.settings.getDeviceReaderSetting(widget.settingKey)
-        : appdata.settings[widget.settingKey];
+    var value = _readValue();
     return ListTile(
-      title: Row(
-        children: [
-          Flexible(child: Text(widget.title)),
-          const SizedBox(width: 4),
-          if (widget.help != null)
-            Button.icon(
-              size: 18,
-              icon: const Icon(Icons.help_outline),
-              onPressed: () {
-                showDialog(
-                  context: context,
-                  builder: (context) {
-                    return ContentDialog(
-                      title: "Help".tl,
-                      content: Text(
-                        widget.help!,
-                      ).paddingHorizontal(16).fixWidth(double.infinity),
-                      actions: [
-                        Button.filled(
-                          onPressed: context.pop,
-                          child: Text("OK".tl),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
-            ),
-        ],
-      ),
+      title: _buildTitleRow(context),
       trailing: Select(
         current: options[value],
         values: options.values.toList(),
         minWidth: 64,
         onTap: (index) {
-          setState(() {
-            var value = options.keys.elementAt(index);
-            if (widget.comicId != null) {
-              appdata.settings.setReaderSetting(
-                widget.comicId!,
-                widget.comicSource!,
-                widget.settingKey,
-                value,
-              );
-            } else if (widget.useDeviceSettings) {
-              appdata.settings.setDeviceReaderSetting(widget.settingKey, value);
-            } else {
-              appdata.settings[widget.settingKey] = value;
-            }
-          });
-          appdata.saveData();
-          widget.onChanged?.call();
+          final selected = options.keys.elementAt(index);
+          unawaited(_applySelection(selected));
         },
       ),
     );
@@ -431,14 +415,18 @@ class _SliderSettingState extends State<_SliderSetting> {
             : value.toString();
     return ListTile(
       title: widget.description == null
-          ? Text(widget.title, softWrap: true, maxLines: 2)
+          ? HighlightedText(text: widget.title, softWrap: true, maxLines: 2)
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(widget.title, softWrap: true, maxLines: 2),
+                HighlightedText(
+                  text: widget.title,
+                  softWrap: true,
+                  maxLines: 2,
+                ),
                 const SizedBox(height: 2),
-                Text(
-                  widget.description!,
+                HighlightedText(
+                  text: widget.description!,
                   style: TextStyle(
                     fontSize: 12,
                     color: context.colorScheme.onSurfaceVariant,
@@ -509,7 +497,7 @@ class _PopupWindowSetting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      title: Text(title),
+      title: HighlightedText(text: title),
       trailing: const Icon(Icons.arrow_right),
       onTap: () {
         showPopUpWidget(App.rootContext, builder());
@@ -626,7 +614,7 @@ class _MultiPagesFilterState extends State<_MultiPagesFilter> {
     );
 
     return ListTile(
-      title: Text(widget.pages[key] ?? "(Invalid) $key"),
+      title: HighlightedText(text: widget.pages[key] ?? "(Invalid) $key"),
       key: Key(key),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -656,7 +644,7 @@ class _MultiPagesFilterState extends State<_MultiPagesFilter> {
                     .map(
                       (e) => CheckboxListTile(
                         value: selected.contains(e.key),
-                        title: Text(e.value),
+                        title: HighlightedText(text: e.value),
                         key: Key(e.key),
                         onChanged: (value) {
                           setState(() {
@@ -735,8 +723,8 @@ class _CallbackSetting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
+      title: HighlightedText(text: title),
+      subtitle: subtitle == null ? null : HighlightedText(text: subtitle!),
       trailing: Button.normal(
         onPressed: callback,
         child: Text(actionTitle),
@@ -769,7 +757,14 @@ class _SettingPartTitle extends StatelessWidget {
           children: [
             Icon(icon, size: 24),
             const SizedBox(width: 8),
-            Text(title, style: ts.s18),
+            Expanded(
+              child: HighlightedText(
+                text: title,
+                style: ts.s18,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
       ),

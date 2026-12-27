@@ -1,5 +1,125 @@
 part of 'settings_page.dart';
 
+Future<int> _countSafStagingFiles() async {
+  final dir = Directory(FilePath.join(App.cachePath, 'saf_download_staging'));
+  if (!await dir.exists()) return 0;
+  var count = 0;
+  Future<void> walk(Directory current) async {
+    await for (final entity in current.list(followLinks: false)) {
+      if (entity is File) {
+        count++;
+      } else if (entity is Directory) {
+        await walk(entity);
+      }
+    }
+  }
+
+  try {
+    await walk(dir);
+  } catch (e, s) {
+    Log.warning('IO', 'Failed to inspect SAF staging directory: $e');
+    Log.error('IO', e, s);
+  }
+  return count;
+}
+
+String _safDownloadModeLabel(String mode) {
+  return mode == 'staging'
+      ? 'Cache First, Batch Copy (Faster)'.tl
+      : 'Direct Write (Default)'.tl;
+}
+
+/// Validates download queue state and prompts the user before switching
+/// `appdata.settings['safDownloadMode']`. Returns `true` only when the switch
+/// is safe and explicitly confirmed.
+Future<bool> confirmSafDownloadModeChange(
+  BuildContext context,
+  String newMode,
+) async {
+  final currentMode =
+      appdata.settings['safDownloadMode']?.toString() ?? 'direct';
+  if (newMode == currentMode) return false;
+
+  final ready = await LocalManager().ensureDownloadQueueReady();
+  if (!context.mounted) return false;
+  if (!ready) {
+    context.showMessage(
+      message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+    );
+    return false;
+  }
+
+  if (LocalManager().downloadingTasks.isNotEmpty) {
+    context.showMessage(
+      message:
+          "Finish or cancel unfinished downloads before switching download mode."
+              .tl,
+    );
+    return false;
+  }
+
+  final currentPath = LocalManager().path;
+  final isSaf = currentPath.startsWith('android://');
+  final targetLabel = _safDownloadModeLabel(newMode);
+  final leftoverFiles = currentMode == 'staging' && newMode == 'direct'
+      ? await _countSafStagingFiles()
+      : 0;
+  if (!context.mounted) return false;
+
+  final String message;
+  if (!isSaf) {
+    final baseMessage =
+        'Current library uses local internal storage (@path). SAF download mode only takes effect after switching to an external SAF folder. Switch to "@mode" anyway?'
+            .tlParams({'path': currentPath, 'mode': targetLabel});
+    if (leftoverFiles > 0) {
+      final leftoverNotice =
+          'Switch external storage download mode to "@mode"?\n\nDetected @files leftover staging files in cache. You can clear them in Debug settings -> Clean staging cache.'
+              .tlParams({'mode': targetLabel, 'files': leftoverFiles})
+              .split('\n\n')
+              .last;
+      message = '$baseMessage\n\n$leftoverNotice';
+    } else {
+      message = baseMessage;
+    }
+  } else if (leftoverFiles > 0) {
+    message =
+        'Switch external storage download mode to "@mode"?\n\nDetected @files leftover staging files in cache. You can clear them in Debug settings -> Clean staging cache.'
+            .tlParams({'mode': targetLabel, 'files': leftoverFiles});
+  } else {
+    message =
+        'Switch external storage download mode to "@mode"? This will apply to subsequent downloads.'
+            .tlParams({'mode': targetLabel});
+  }
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text("Switch SAF Download Mode".tl),
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text("Cancel".tl),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text("Confirm".tl),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+  if (LocalManager().downloadingTasks.isNotEmpty) {
+    context.showMessage(
+      message:
+          "Finish or cancel unfinished downloads before switching download mode."
+              .tl,
+    );
+    return false;
+  }
+  return true;
+}
+
 class NetworkSettings extends StatefulWidget {
   const NetworkSettings({super.key});
 
@@ -78,7 +198,13 @@ class _NetworkSettingsState extends State<NetworkSettings> {
             help:
                 "Direct Write saves pages straight to the external folder. Cache First writes to app cache and copies in batches, which is faster on Android SAF."
                     .tl,
-            onChanged: () => setState(() {}),
+            beforeChange: (value) =>
+                confirmSafDownloadModeChange(context, value),
+            onChanged: () {
+              if (!mounted) return;
+              setState(() {});
+              context.showMessage(message: "Download mode switched".tl);
+            },
           ).toSliver(),
           _SliderSetting(
             title: "SAF Direct Write Concurrency".tl,

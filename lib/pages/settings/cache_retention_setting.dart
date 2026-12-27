@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/pages/settings/settings_page.dart' show HighlightedText;
 import 'package:venera/utils/translations.dart';
 
 class CacheRetentionSetting extends StatelessWidget {
@@ -15,10 +16,11 @@ class CacheRetentionSetting extends StatelessWidget {
             ? stored
             : 7;
         return ListTile(
-          title: Text('Keep unused cache'.tl),
-          subtitle: Text(
-            'Remove cached images after this many days without use. Opening an image restarts the timer. Downloaded and local comics are kept. Never disables age-based cleanup; the cache size limit still applies.'
-                .tl,
+          title: HighlightedText(text: 'Keep unused cache'.tl),
+          subtitle: HighlightedText(
+            text:
+                'Remove cached images after this many days without use. Opening an image restarts the timer. Downloaded and local comics are kept. Never disables age-based cleanup; the cache size limit still applies.'
+                    .tl,
           ),
           trailing: DropdownButton<int>(
             value: days,

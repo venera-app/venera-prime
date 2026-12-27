@@ -8,6 +8,8 @@ class LocalFavoritesSettings extends StatefulWidget {
 }
 
 class _LocalFavoritesSettingsState extends State<LocalFavoritesSettings> {
+  bool _isRemovingInvalid = false;
+
   @override
   Widget build(BuildContext context) {
     return SmoothCustomScrollView(
@@ -64,7 +66,9 @@ class _LocalFavoritesSettingsState extends State<LocalFavoritesSettings> {
             return ListTile(
               title: Row(
                 children: [
-                  Flexible(child: Text("Default favorite folder".tl)),
+                  Flexible(
+                    child: HighlightedText(text: "Default favorite folder".tl),
+                  ),
                   const SizedBox(width: 4),
                   Button.icon(
                     size: 18,
@@ -114,7 +118,7 @@ class _LocalFavoritesSettingsState extends State<LocalFavoritesSettings> {
             final folders = LocalFavoritesManager().folderNames;
             final current = FavoriteSettings.followFolder;
             return ListTile(
-              title: Text("Follow updates folder".tl),
+              title: HighlightedText(text: "Follow updates folder".tl),
               trailing: Select(
                 current: current != null && folders.contains(current)
                     ? current
@@ -152,11 +156,31 @@ class _LocalFavoritesSettingsState extends State<LocalFavoritesSettings> {
         _CallbackSetting(
           title: "Delete all unavailable local favorite items".tl,
           callback: () async {
-            final controller = showLoadingDialog(context,
-              allowCancel: false, allowBackground: true,
-              message: 'Delete all unavailable local favorite items'.tl);
+            if (_isRemovingInvalid) return;
+            final sourceManager = ComicSourceManager();
+            _isRemovingInvalid = true;
+            final initialMessage =
+                (!sourceManager.isReady || sourceManager.isInitializing)
+                    ? 'Loading comic sources'.tl
+                    : 'Delete all unavailable local favorite items'.tl;
+            final controller = showLoadingDialog(
+              context,
+              allowCancel: false,
+              allowBackground: true,
+              message: initialMessage,
+            );
             try {
               final count = await LocalFavoritesManager().removeInvalid();
+              if (!sourceManager.isReady ||
+                  sourceManager.hasInitializationError) {
+                final errorMessage =
+                    "${'Initialize comic sources'.tl}: ${'Failed'.tl}";
+                controller.fail(errorMessage);
+                if (context.mounted) {
+                  context.showMessage(message: errorMessage);
+                }
+                return;
+              }
               final message = "Deleted @a favorite items".tlParams({'a': count});
               controller.setMessage(message);
               if (context.mounted) context.showMessage(message: message);
@@ -164,6 +188,7 @@ class _LocalFavoritesSettingsState extends State<LocalFavoritesSettings> {
               controller.fail(error);
               if (context.mounted) context.showMessage(message: error.toString());
             } finally {
+              _isRemovingInvalid = false;
               controller.close();
             }
           },

@@ -334,13 +334,13 @@ class _AppSettingsState extends State<AppSettings> {
           subtitle: "Hiding the button does not stop background tasks.".tl,
         ).toSliver(),
         ListTile(
-          title: Text("Background tasks".tl),
+          title: HighlightedText(text: "Background tasks".tl),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => showBackgroundTasks(context),
         ).toSliver(),
         _SettingPartTitle(title: "Data".tl, icon: Icons.storage),
         ListTile(
-          title: Text("Storage Path for local comics".tl),
+          title: HighlightedText(text: "Storage Path for local comics".tl),
           subtitle: Text(LocalManager().path, softWrap: false),
           trailing: IconButton(
             icon: const Icon(Icons.copy),
@@ -446,7 +446,7 @@ class _AppSettingsState extends State<AppSettings> {
         ValueListenableBuilder<int>(
           valueListenable: CacheManager().sizeListenable,
           builder: (context, size, _) => ListTile(
-            title: Text("Cache Size".tl),
+            title: HighlightedText(text: "Cache Size".tl),
             subtitle: Text(bytesToReadableString(size)),
           ),
         ).toSliver(),

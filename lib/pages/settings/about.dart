@@ -51,11 +51,14 @@ class _AboutSettingsState extends State<AboutSettings> {
                 task?.status == BackgroundTaskStatus.completed &&
                 task?.onOpenResult != null;
             return ListTile(
-              title: Text("Check for updates".tl),
+              title: HighlightedText(text: "Check for updates".tl),
               subtitle: hasUpdate
                   ? Text('New version available'.tl)
                   : const TaskStatusText(taskKey: 'app-update-check'),
               trailing: Button.filled(
+                onPressed: hasUpdate
+                    ? task!.onOpenResult!
+                    : () => checkUpdateUi(),
                 child: Text(
                   task?.isRunning == true
                       ? "Checking".tl
@@ -63,9 +66,6 @@ class _AboutSettingsState extends State<AboutSettings> {
                       ? "View update".tl
                       : "Check".tl,
                 ),
-                onPressed: hasUpdate
-                    ? task!.onOpenResult!
-                    : () => checkUpdateUi(),
               ).fixHeight(32),
             );
           },
@@ -75,28 +75,28 @@ class _AboutSettingsState extends State<AboutSettings> {
           settingKey: "checkUpdateOnStart",
         ).toSliver(),
         ListTile(
-          title: Text('Project notice'.tl),
+          title: HighlightedText(text: 'Project notice'.tl),
           leading: const Icon(Icons.info_outline),
           onTap: () => showProjectNotice(context),
         ).toSliver(),
         ListTile(
-          title: const Text("GitHub"),
+          title: const HighlightedText(text: "GitHub"),
           trailing: const Icon(Icons.open_in_new),
           onTap: () {
             launchUrlString("https://github.com/venera-app/venera-prime");
           },
         ).toSliver(),
         ListTile(
-          title: Text("Venera Prime Telegram group".tl),
+          title: HighlightedText(text: "Venera Prime Telegram group".tl),
           trailing: const Icon(Icons.open_in_new),
           onTap: () {
             launchUrlString(primeTelegramUrl);
           },
         ).toSliver(),
         ListTile(
-          title: Text('Upstream project Telegram group'.tl),
-          subtitle: Text(
-            'Upstream community, not this fork’s support group'.tl,
+          title: HighlightedText(text: 'Upstream project Telegram group'.tl),
+          subtitle: HighlightedText(
+            text: 'Upstream community, not this fork’s support group'.tl,
           ),
           trailing: const Icon(Icons.open_in_new),
           onTap: () => launchUrlString(upstreamTelegramUrl),

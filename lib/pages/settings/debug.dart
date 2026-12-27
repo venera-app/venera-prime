@@ -61,6 +61,7 @@ class DebugPageState extends State<DebugPage> {
   int? _cacheFiles;
   int? _cacheBytes;
   bool _measuringDisk = false;
+  bool _cleaningStaging = false;
 
   @override
   void initState() {
@@ -131,14 +132,23 @@ class DebugPageState extends State<DebugPage> {
   }
 
   Future<void> _cleanStagingDir() async {
-    final running = LocalManager().downloadingTasks.any((t) => t.isRunning);
-    if (running) {
-      context.showMessage(
-        message: "Finish or pause active downloads first.".tl,
-      );
-      return;
-    }
+    if (_cleaningStaging) return;
+    _cleaningStaging = true;
     try {
+      final ready = await LocalManager().ensureDownloadQueueReady();
+      if (!mounted) return;
+      if (!ready) {
+        context.showMessage(
+          message: "${'Initialize comic sources'.tl}: ${'Failed'.tl}",
+        );
+        return;
+      }
+      if (LocalManager().downloadingTasks.isNotEmpty) {
+        context.showMessage(
+          message: "Finish or cancel unfinished downloads first.".tl,
+        );
+        return;
+      }
       final dir = Directory(_stagingDirPath);
       if (await dir.exists()) {
         await dir.delete(recursive: true);
@@ -151,6 +161,8 @@ class DebugPageState extends State<DebugPage> {
       context.showMessage(message: "Staging cache cleared.".tl);
     } catch (e) {
       if (mounted) context.showMessage(message: e.toString());
+    } finally {
+      _cleaningStaging = false;
     }
   }
 
@@ -270,8 +282,8 @@ class DebugPageState extends State<DebugPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              title,
+            HighlightedText(
+              text: title,
               style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
@@ -325,8 +337,8 @@ class DebugPageState extends State<DebugPage> {
           child: Column(
             children: [
               const SizedBox(height: 8),
-              const Text(
-                "JS Evaluator",
+              const HighlightedText(
+                text: "JS Evaluator",
                 style: TextStyle(fontSize: 16),
               ).toAlign(Alignment.centerLeft).paddingLeft(16),
               Container(
@@ -581,7 +593,7 @@ class DebugPageState extends State<DebugPage> {
                     ),
                     OutlinedButton(
                       onPressed: _cleanStagingDir,
-                      child: Text("Clean staging cache".tl),
+                      child: HighlightedText(text: "Clean staging cache".tl),
                     ),
                   ],
                 ),
