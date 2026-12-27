@@ -228,7 +228,11 @@ abstract class DownloadTask with ChangeNotifier {
 
   void retryChapter(String chapterId) => LocalManager().startTaskManually(this);
 
-  void retryAllFailures() => LocalManager().startTaskManually(this);
+  Future<void> retryAllFailures({bool startImmediately = true}) async {
+    if (startImmediately) {
+      LocalManager().startTaskManually(this);
+    }
+  }
 
   /// Source identifier used for per-source serialization in the queue.
   String get sourceKey;
@@ -562,6 +566,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _safCopyCancelled = true;
     _manualPaused = false;
     _isError = false;
+    _retryCleanupPending = false;
     _retryToken++;
     _prefetchGeneration++;
     _activeImageListRequest = null;
@@ -685,6 +690,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   void pause() {
     _resumeRequested = false;
     _safCopyCancelled = true;
+    _retryCleanupPending = false;
     _retryToken++;
     _prefetchGeneration++;
     _activeImageListRequest = null;
@@ -735,6 +741,11 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   int _prefetchGeneration = 0;
 
   int _retryToken = 0;
+
+  bool _retryCleanupPending = false;
+
+  @override
+  bool get isBlocked => super.isBlocked || _retryCleanupPending;
   Future<Res<List<String>>>? _activeImageListRequest;
   String? _activeImageListChapterId;
 
@@ -825,25 +836,46 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
   }
 
-  void _scheduleRetryCleanup(Future<void> Function() cleanup) {
+  Future<void> _scheduleRetryCleanup(
+    Future<void> Function() cleanup, {
+    bool startImmediately = true,
+  }) {
     final wasRunning = _isRunning;
     if (wasRunning) {
       pause();
     }
     final token = ++_retryToken;
-    unawaited(() async {
-      if (wasRunning) {
-        await settled;
+    _retryCleanupPending = true;
+    notifyListeners();
+    final future = () async {
+      try {
+        if (wasRunning) {
+          await settled;
+        }
+        if (_cancelled || token != _retryToken || _manualPaused) return;
+        await cleanup();
+        if (_cancelled || token != _retryToken || _manualPaused) return;
+        _isError = false;
+        _manualPaused = false;
+        if (startImmediately) {
+          await LocalManager().saveCurrentDownloadingTasks();
+          if (_cancelled || token != _retryToken || _manualPaused) return;
+        }
+        if (token == _retryToken) {
+          _retryCleanupPending = false;
+        }
+        if (startImmediately) {
+          LocalManager().startTaskManually(this);
+        }
+      } finally {
+        if (token == _retryToken && _retryCleanupPending) {
+          _retryCleanupPending = false;
+          notifyListeners();
+        }
       }
-      if (_cancelled || token != _retryToken || _manualPaused) return;
-      await cleanup();
-      if (_cancelled || token != _retryToken || _manualPaused) return;
-      _isError = false;
-      _manualPaused = false;
-      await LocalManager().saveCurrentDownloadingTasks();
-      if (_cancelled || token != _retryToken || _manualPaused) return;
-      LocalManager().startTaskManually(this);
-    }());
+    }();
+    unawaited(future);
+    return future;
   }
 
   @override
@@ -909,7 +941,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   }
 
   @override
-  void retryAllFailures() {
+  Future<void> retryAllFailures({bool startImmediately = true}) {
     final byChapter = <String, List<int>>{};
     for (final failure in _failures) {
       if (failure.kind == DownloadFailureKind.page &&
@@ -927,11 +959,20 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     _refreshTotalCount();
     _isError = false;
     _manualPaused = false;
-    _scheduleRetryCleanup(() async {
-      for (final entry in byChapter.entries) {
-        await _deleteErrorMarkersForPages(entry.key, entry.value);
-      }
-    });
+    if (!startImmediately && !_isRunning && byChapter.isEmpty) {
+      _retryToken++;
+      _retryCleanupPending = false;
+      notifyListeners();
+      return Future<void>.value();
+    }
+    return _scheduleRetryCleanup(
+      () async {
+        for (final entry in byChapter.entries) {
+          await _deleteErrorMarkersForPages(entry.key, entry.value);
+        }
+      },
+      startImmediately: startImmediately,
+    );
   }
 
   /// Appends additional chapter IDs to an existing task without interrupting
@@ -2773,6 +2814,16 @@ class ArchiveDownloadTask extends DownloadTask {
 
   @override
   bool get isError => _isError;
+
+  @override
+  Future<void> retryAllFailures({bool startImmediately = true}) async {
+    _isError = false;
+    _manualPaused = false;
+    notifyListeners();
+    if (startImmediately) {
+      LocalManager().startTaskManually(this);
+    }
+  }
 
   @override
   bool get isPaused => !_isRunning;

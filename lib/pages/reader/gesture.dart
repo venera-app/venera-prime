@@ -248,7 +248,7 @@ class _ReaderGestureDetectorState
   }
 
   void onTap(Offset location) {
-    if (reader._imageViewController!.handleOnTap(location)) {
+    if (reader._imageViewController?.handleOnTap(location) == true) {
       return;
     } else if (context.readerScaffold.isOpen) {
       context.readerScaffold.openOrClose();
@@ -395,17 +395,23 @@ class _ReaderGestureDetectorState
 
   void copyImage(Offset location) async {
     var controller = reader._imageViewController;
-    var image = await controller!.getImageByOffset(location);
+    var image = controller == null
+        ? null
+        : await controller.getImageByOffset(location);
+    if (!mounted) return;
     if (image != null) {
       writeImageToClipboard(image);
     } else {
-      context.showMessage(message: "No Image");
+      context.showMessage(message: "No Image".tl);
     }
   }
 
   void saveImage(Offset location) async {
     var controller = reader._imageViewController;
-    var image = await controller!.getImageByOffset(location);
+    var image = controller == null
+        ? null
+        : await controller.getImageByOffset(location);
+    if (!mounted) return;
     if (image != null) {
       var filetype = detectFileType(image);
       await _saveReaderImage(
@@ -414,7 +420,7 @@ class _ReaderGestureDetectorState
         filename: "image${filetype.ext}",
       );
     } else {
-      context.showMessage(message: "No Image");
+      context.showMessage(message: "No Image".tl);
     }
   }
 }

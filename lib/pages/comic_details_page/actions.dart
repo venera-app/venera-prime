@@ -70,43 +70,41 @@ abstract mixin class _ComicPageActions {
     }
   }
 
-  void openFavPanel({bool autoSelectDefault = false}) {
-    unawaited(
-      DataSync.runBatched(() async {
-        final metadata = _buildUpdateMetadata();
-        if (autoSelectDefault &&
-            !LocalFavoritesManager().isExist(comic.id, comic.comicType)) {
-          final manager = LocalFavoritesManager();
-          final defaultFolder = manager.getOrCreateDefaultFavoriteFolder();
-          manager.addComicWithMetadata(
-            defaultFolder,
-            _toFavoriteItem(),
-            metadata: metadata,
-          );
+  Future<void> openFavPanel({bool autoSelectDefault = false}) async {
+    final metadata = _buildUpdateMetadata();
+    if (autoSelectDefault &&
+        !LocalFavoritesManager().isExist(comic.id, comic.comicType)) {
+      await DataSync.runBatched(() {
+        final manager = LocalFavoritesManager();
+        final defaultFolder = manager.getOrCreateDefaultFavoriteFolder();
+        manager.addComicWithMetadata(
+          defaultFolder,
+          _toFavoriteItem(),
+          metadata: metadata,
+        );
+        refreshLocalFavoriteState();
+        update();
+      });
+    }
+    await showSideBar(
+      App.rootContext,
+      _FavoritePanel(
+        cid: comic.id,
+        type: comic.comicType,
+        isFavorite: isFavorite,
+        onFavorite: (local, network) {
+          if (network != null) {
+            isFavorite = network;
+          }
+          if (local != null) {
+            isAddToLocalFav = local;
+          }
           refreshLocalFavoriteState();
           update();
-        }
-        await showSideBar(
-          App.rootContext,
-          _FavoritePanel(
-            cid: comic.id,
-            type: comic.comicType,
-            isFavorite: isFavorite,
-            onFavorite: (local, network) {
-              if (network != null) {
-                isFavorite = network;
-              }
-              if (local != null) {
-                isAddToLocalFav = local;
-              }
-              refreshLocalFavoriteState();
-              update();
-            },
-            favoriteItem: _toFavoriteItem(),
-            updateMetadata: metadata,
-          ),
-        );
-      }),
+        },
+        favoriteItem: _toFavoriteItem(),
+        updateMetadata: metadata,
+      ),
     );
   }
 

@@ -15,6 +15,7 @@ import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/download_scheduler.dart';
 import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/log.dart';
+import 'package:venera/init.dart';
 import 'package:venera/network/download.dart';
 import 'package:venera/pages/reader/reader.dart';
 import 'package:venera/utils/io.dart';
@@ -471,17 +472,21 @@ class LocalManager with ChangeNotifier {
       if (App.isAndroid && !await targetDir.joinFile('.nomedia').exists()) {
         await targetDir.joinFile('.nomedia').create();
       }
+      // Scan the target library BEFORE changing path or modifying local.db so
+      // any SAF/IO failure leaves the previous path and database rows intact.
+      final scanned = await _scanLibraryDirectory(
+        rootPath: existingPath,
+        ignoreRelativeExisting: true,
+      );
+      if (scanned.canceled) {
+        return "Directory does not exist";
+      }
       await atomicWriteString(
         File(FilePath.join(App.dataPath, 'local_path')),
         existingPath,
       );
       path = existingPath;
-      try {
-        await refresh();
-      } catch (e, s) {
-        Log.warning('IO', 'Failed to refresh library after switching path: $e');
-        Log.error('IO', e, s);
-      }
+      _replaceRelativeLibraryRecords(scanned.pendingUpserts);
       notifyListeners();
       return null;
     } catch (e, s) {
@@ -989,6 +994,22 @@ class LocalManager with ChangeNotifier {
     }
   }
 
+  void _replaceRelativeLibraryRecords(List<LocalComic> comics) {
+    _db.execute('BEGIN;');
+    try {
+      _db.execute(
+        r"DELETE FROM comics WHERE instr(directory, '/') = 0 AND instr(directory, '\') = 0;",
+      );
+      for (final comic in comics) {
+        _upsertComicRow(comic);
+      }
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
+    }
+  }
+
   void remove(String id, ComicType comicType) async {
     _db.execute('DELETE FROM comics WHERE id = ? AND comic_type = ?;', [
       id,
@@ -1136,9 +1157,58 @@ class LocalManager with ChangeNotifier {
     bool Function()? isCanceled,
     void Function(int processed, int total)? onProgress,
   }) async {
-    final root = Directory(path);
+    final result = await _scanLibraryDirectory(
+      rootPath: path,
+      ignoreRelativeExisting: false,
+      isCanceled: isCanceled,
+      onProgress: onProgress,
+    );
+    if (result.canceled) {
+      if (result.pendingUpserts.isNotEmpty) {
+        _upsertComicsBatch(result.pendingUpserts);
+        notifyListeners();
+      }
+      return LocalRefreshResult(
+        result.discovered,
+        result.updated,
+        result.missing,
+        true,
+      );
+    }
+    _upsertComicsBatch(result.pendingUpserts);
+    notifyListeners();
+    return LocalRefreshResult(
+      result.discovered,
+      result.updated,
+      result.missing,
+      false,
+    );
+  }
+
+  Future<
+    ({
+      List<LocalComic> pendingUpserts,
+      int discovered,
+      int updated,
+      int missing,
+      bool canceled,
+    })
+  >
+  _scanLibraryDirectory({
+    required String rootPath,
+    required bool ignoreRelativeExisting,
+    bool Function()? isCanceled,
+    void Function(int processed, int total)? onProgress,
+  }) async {
+    final root = Directory(rootPath);
     if (!await root.exists()) {
-      return const LocalRefreshResult(0, 0, 0, true);
+      return (
+        pendingUpserts: const <LocalComic>[],
+        discovered: 0,
+        updated: 0,
+        missing: 0,
+        canceled: true,
+      );
     }
     final comicDirs = <Directory>[];
     final seenCanonicalDirs = <String>{};
@@ -1153,7 +1223,13 @@ class LocalManager with ChangeNotifier {
 
     await for (final entity in root.list()) {
       if (isCanceled?.call() == true) {
-        return const LocalRefreshResult(0, 0, 0, true);
+        return (
+          pendingUpserts: const <LocalComic>[],
+          discovered: 0,
+          updated: 0,
+          missing: 0,
+          canceled: true,
+        );
       }
       if (entity is! Directory || await _isSymlink(entity)) {
         continue;
@@ -1169,7 +1245,10 @@ class LocalManager with ChangeNotifier {
     var discovered = 0;
     var updated = 0;
     var missing = 0;
-    final allExisting = getComics(LocalSortType.timeDesc);
+    final allExisting = getComics(LocalSortType.timeDesc).where((comic) {
+      if (!ignoreRelativeExisting) return true;
+      return comic.directory.contains('/') || comic.directory.contains('\\');
+    }).toList();
     final known = <String, LocalComic>{
       for (final comic in allExisting)
         path_utils.canonicalize(comic.baseDir): comic,
@@ -1185,11 +1264,13 @@ class LocalManager with ChangeNotifier {
 
     for (var i = 0; i < total; i++) {
       if (isCanceled?.call() == true) {
-        if (pendingUpserts.isNotEmpty) {
-          _upsertComicsBatch(pendingUpserts);
-          notifyListeners();
-        }
-        return LocalRefreshResult(discovered, updated, missing, true);
+        return (
+          pendingUpserts: pendingUpserts,
+          discovered: discovered,
+          updated: updated,
+          missing: missing,
+          canceled: true,
+        );
       }
 
       final entity = comicDirs[i];
@@ -1208,11 +1289,13 @@ class LocalManager with ChangeNotifier {
       final chapterFirstImages = <String, String>{};
       for (final child in scanned.candidateChapters) {
         if (isCanceled?.call() == true) {
-          if (pendingUpserts.isNotEmpty) {
-            _upsertComicsBatch(pendingUpserts);
-            notifyListeners();
-          }
-          return LocalRefreshResult(discovered, updated, missing, true);
+          return (
+            pendingUpserts: pendingUpserts,
+            discovered: discovered,
+            updated: updated,
+            missing: missing,
+            canceled: true,
+          );
         }
         final firstImage = await _firstChapterImage(child);
         if (firstImage != null) {
@@ -1308,8 +1391,6 @@ class LocalManager with ChangeNotifier {
       }
     }
 
-    _upsertComicsBatch(pendingUpserts);
-
     for (final entry in known.entries) {
       if (seenCanonicalDirs.contains(entry.key)) continue;
       if (!await Directory(entry.value.baseDir).exists()) {
@@ -1317,8 +1398,13 @@ class LocalManager with ChangeNotifier {
       }
       await yieldFrameIfNeeded();
     }
-    notifyListeners();
-    return LocalRefreshResult(discovered, updated, missing, false);
+    return (
+      pendingUpserts: pendingUpserts,
+      discovered: discovered,
+      updated: updated,
+      missing: missing,
+      canceled: false,
+    );
   }
 
   Future<_ScannedComicDir?> _scanComicDirectory(Directory directory) async {
@@ -1669,17 +1755,37 @@ class LocalManager with ChangeNotifier {
     notifyListeners();
   }
 
-  void retryAllErroredDownloads() {
+  /// Ensures comic sources (and persisted download tasks restored after them)
+  /// have finished initializing before inspecting [downloadingTasks].
+  Future<bool> ensureDownloadQueueReady() async {
+    final sources = ComicSourceManager();
+    if (!sources.isReady) {
+      try {
+        await ensureComicSourcesInitialized();
+      } catch (e, s) {
+        Log.error('Download', 'Failed to initialize comic sources: $e', s);
+        return false;
+      }
+    }
+    return sources.isReady;
+  }
+
+  Future<void> retryAllErroredDownloads() async {
     if (_changingPath) return;
     isDownloadQueuePaused = false;
     _persistDownloadQueuePaused();
+    final cleanups = <Future<void>>[];
     for (final task in downloadingTasks.toList()) {
       if (task.isError) {
-        task.retryAllFailures();
+        cleanups.add(task.retryAllFailures(startImmediately: false));
       }
     }
-    saveCurrentDownloadingTasks();
-    notifyListeners();
+    if (cleanups.isNotEmpty) {
+      await Future.wait(cleanups);
+    }
+    if (_changingPath) return;
+    await saveCurrentDownloadingTasks();
+    scheduleDownloads();
   }
 
   void resumeAllDownloads() {
@@ -1694,7 +1800,7 @@ class LocalManager with ChangeNotifier {
       }
     }
     if (!hasRunnableNonError && downloadingTasks.any((t) => t.isError)) {
-      retryAllErroredDownloads();
+      unawaited(retryAllErroredDownloads());
       return;
     }
     saveCurrentDownloadingTasks();
