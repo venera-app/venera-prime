@@ -6,7 +6,7 @@ Future<void> showErrorLogDialog(BuildContext context) async {
     text = await Log.readErrorLogTail();
   } catch (e) {
     if (context.mounted) {
-      context.showMessage(message: e.toString());
+      context.showMessage(message: formatUserError(e));
     }
     return;
   }
@@ -199,7 +199,7 @@ class DebugPageState extends State<DebugPage> {
       });
     } catch (e) {
       if (mounted && generation == _measureGeneration) {
-        context.showMessage(message: e.toString());
+        context.showMessage(message: formatUserError(e));
       }
     } finally {
       if (mounted && generation == _measureGeneration) {
@@ -303,7 +303,7 @@ class DebugPageState extends State<DebugPage> {
         await _refreshDiskSizes();
       }
     } catch (e) {
-      if (mounted) context.showMessage(message: e.toString());
+      if (mounted) context.showMessage(message: formatUserError(e));
     } finally {
       _cleaningStaging = false;
     }
@@ -522,7 +522,7 @@ class DebugPageState extends State<DebugPage> {
                     });
                   } catch (e) {
                     setState(() {
-                      result = e.toString();
+                      result = formatUserError(e);
                     });
                   }
                 },

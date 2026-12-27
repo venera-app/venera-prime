@@ -20,6 +20,7 @@ import 'package:venera/network/cookie_jar.dart';
 import 'package:venera/pages/webview.dart';
 import 'package:venera/pages/source_binding_page.dart';
 import 'package:venera/utils/data_sync.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/atomic_file.dart';
@@ -828,7 +829,7 @@ class _BodyState extends State<_Body> {
       var content = utf8.decode(bytes);
       await addSource(content, fileName);
     } catch (e, s) {
-      App.rootContext.showMessage(message: e.toString());
+      App.rootContext.showMessage(message: formatUserError(e));
       Log.error("Add comic source", "$e\n$s");
     }
   }
@@ -867,7 +868,7 @@ class _BodyState extends State<_Body> {
     } catch (e, s) {
       if (cancel) return;
       controller.fail(e);
-      App.rootContext.showMessage(message: e.toString());
+      App.rootContext.showMessage(message: formatUserError(e));
       Log.error("Add comic source", "$e\n$s");
     } finally {
       controller.close();
@@ -932,7 +933,7 @@ Future<void> _installSourceFromLibrary(String url, String libraryId) async {
   } catch (e, s) {
     controller.fail(e);
     Log.error("Install comic source", "$e\n$s");
-    App.rootContext.showMessage(message: e.toString());
+    App.rootContext.showMessage(message: formatUserError(e));
   } finally {
     controller.close();
   }
@@ -1246,7 +1247,7 @@ class _LibraryCatalogPageState extends State<_LibraryCatalogPage> {
           entries = [];
           loading = false;
         });
-        context.showMessage(message: e.toString());
+        context.showMessage(message: formatUserError(e));
       }
     }
   }

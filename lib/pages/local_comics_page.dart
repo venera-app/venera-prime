@@ -12,6 +12,7 @@ import 'package:venera/pages/downloading_page.dart';
 import 'package:venera/pages/favorites/favorites_page.dart';
 import 'package:venera/utils/cbz.dart';
 import 'package:venera/utils/epub.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/pdf.dart';
 import 'package:venera/utils/translations.dart';
@@ -998,7 +999,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     } catch (error, stack) {
       controller.fail(error);
       Log.error('Export Comics', error, stack);
-      if (mounted) context.showMessage(message: error.toString());
+      if (mounted) context.showMessage(message: formatUserError(error));
     } finally {
       await staging?.deleteIgnoreError(recursive: true);
       controller.close();

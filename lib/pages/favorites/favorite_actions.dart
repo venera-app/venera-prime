@@ -452,7 +452,7 @@ Future<void> importNetworkFolder(
           task.update(completed: pages, message: progressMessage(comics.length));
         }
       } catch (error, stack) {
-        task.addError(error.toString());
+        task.addError(formatUserError(error));
         Log.error('Import network favorites', error, stack);
       }
       if (!manager.existsFolder(resultName) ||

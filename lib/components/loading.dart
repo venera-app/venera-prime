@@ -45,10 +45,13 @@ class NetworkError extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          Text(
-            cfe == null ? message : "Cloudflare verification required".tl,
+          _ScrollableSelectableText(
+            cfe == null
+                ? formatUserError(message)
+                : "Cloudflare verification required".tl,
+            maxHeight: 220,
+            maxWidth: 520,
             textAlign: TextAlign.center,
-            maxLines: 3,
           ),
           TextButton(
             onPressed: () {

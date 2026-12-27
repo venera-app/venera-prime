@@ -23,6 +23,7 @@ import 'package:venera/foundation/read_later.dart';
 import 'package:venera/utils/chapter_visibility.dart';
 import 'package:venera/utils/chapter_order.dart';
 import 'package:venera/utils/data_sync.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/components/chapter_order_button.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/init.dart';
@@ -288,7 +289,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
       try {
         await ensureComicSourcesInitialized();
       } catch (e) {
-        return Res.error(e.toString());
+        return Res.error(formatUserError(e));
       }
       comicSource = _resolveComicSource();
     }

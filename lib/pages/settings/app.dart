@@ -53,7 +53,7 @@ class _AppSettingsState extends State<AppSettings> {
         );
       }
     } catch (error) {
-      if (mounted) context.showMessage(message: error.toString());
+      if (mounted) context.showMessage(message: formatUserError(error));
     }
   }
 
@@ -88,7 +88,7 @@ class _AppSettingsState extends State<AppSettings> {
       }
     } catch (error) {
       if (context.mounted) {
-        context.showMessage(message: error.toString());
+        context.showMessage(message: formatUserError(error));
       }
       return;
     }
@@ -103,7 +103,7 @@ class _AppSettingsState extends State<AppSettings> {
           inspection = await LocalManager().inspectStorageTarget(targetPath);
         } catch (error) {
           if (context.mounted) {
-            context.showMessage(message: error.toString());
+            context.showMessage(message: formatUserError(error));
           }
           return;
         }
@@ -145,7 +145,7 @@ class _AppSettingsState extends State<AppSettings> {
         inspection = await LocalManager().inspectStorageTarget(result);
       } catch (error) {
         if (context.mounted) {
-          context.showMessage(message: error.toString());
+          context.showMessage(message: formatUserError(error));
         }
         return;
       }
@@ -238,7 +238,7 @@ class _AppSettingsState extends State<AppSettings> {
         }
       } catch (error) {
         if (context.mounted) {
-          context.showMessage(message: error.toString());
+          context.showMessage(message: formatUserError(error));
         }
         return;
       }
@@ -300,7 +300,7 @@ class _AppSettingsState extends State<AppSettings> {
     } catch (error) {
       loadingDialog.fail(error);
       if (context.mounted) {
-        context.showMessage(message: error.toString());
+        context.showMessage(message: formatUserError(error));
       }
     } finally {
       loadingDialog.close();
@@ -369,7 +369,7 @@ class _AppSettingsState extends State<AppSettings> {
               }
             } catch (error) {
               if (context.mounted) {
-                context.showMessage(message: error.toString());
+                context.showMessage(message: formatUserError(error));
               }
               return;
             }
@@ -435,7 +435,7 @@ class _AppSettingsState extends State<AppSettings> {
             } catch (error) {
               loading.fail(error);
               if (context.mounted) {
-                context.showMessage(message: error.toString());
+                context.showMessage(message: formatUserError(error));
               }
             } finally {
               loading.close();
@@ -542,7 +542,7 @@ class _AppSettingsState extends State<AppSettings> {
             } catch (error) {
               controller.fail(error);
               if (context.mounted) {
-                context.showMessage(message: error.toString());
+                context.showMessage(message: formatUserError(error));
               }
             } finally {
               await file?.deleteIgnoreError();
@@ -862,7 +862,7 @@ Future<bool> _promptAndSyncWebdavAfterQr(
     } catch (e) {
       loading.close();
       if (context.mounted) {
-        context.showMessage(message: e.toString());
+        context.showMessage(message: formatUserError(e));
       }
       return false;
     }
@@ -1110,7 +1110,7 @@ class _WebdavQrScannerPageState extends State<_WebdavQrScannerPage> {
             controller: controller,
             onDetect: handleDetect,
             onDetectError: (error, stackTrace) {
-              context.showMessage(message: error.toString());
+              context.showMessage(message: formatUserError(error));
             },
           ),
           Align(

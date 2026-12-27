@@ -478,7 +478,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       update();
     } catch (e, stackTrace) {
       Log.error("Image Favorite", e, stackTrace);
-      showToast(message: e.toString(), context: context, seconds: 1);
+      showToast(message: formatUserError(e), context: context, seconds: 1);
     }
   }
 

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -292,7 +293,7 @@ class CacheManager {
         _checkCache((progress) {
           task.update(completed: progress.checked, total: progress.total);
           onProgress?.call(progress);
-        }, onError: (error) => task.addError(error.toString())).then(
+        }, onError: (error) => task.addError(formatUserError(error))).then(
           (progress) {
             task.finish();
             return progress;

@@ -6,6 +6,7 @@ import 'package:venera/components/components.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/res.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/utils/translations.dart';
 
 /// Search-specific paging keeps restoration isolated from other comic lists.
@@ -149,7 +150,7 @@ class _SearchResultsListState extends State<SearchResultsList> {
       }
     } catch (error) {
       if (!mounted || generation != _generation) return;
-      _error = error.toString();
+      _error = formatUserError(error);
     } finally {
       if (mounted && generation == _generation) {
         setState(() => _loading = false);

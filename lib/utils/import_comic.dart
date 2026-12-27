@@ -10,6 +10,7 @@ import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:sqlite3/sqlite3.dart' as sql;
 import 'package:path/path.dart' as path_utils;
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/translations.dart';
 import 'cbz.dart';
@@ -114,7 +115,7 @@ class ImportComic {
     } catch (error, stack) {
       controller.fail(error);
       Log.error('Import Comic', error, stack);
-      App.rootContext.showMessage(message: error.toString());
+      App.rootContext.showMessage(message: formatUserError(error));
       return false;
     } finally {
       controller.close();
@@ -284,7 +285,7 @@ class ImportComic {
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      App.rootContext.showMessage(message: formatUserError(e));
       return false;
     } finally {
       openedDatabase?.dispose();
@@ -348,7 +349,7 @@ class ImportComic {
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      App.rootContext.showMessage(message: formatUserError(e));
       return false;
     }
     if (session.cancelled) {
@@ -410,7 +411,7 @@ class ImportComic {
     } catch (e, s) {
       controller.fail(e);
       Log.error("Import Comic", e.toString(), s);
-      App.rootContext.showMessage(message: e.toString());
+      App.rootContext.showMessage(message: formatUserError(e));
       return false;
     }
     if (session.cancelled) {

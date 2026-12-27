@@ -14,6 +14,7 @@ import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/network/app_dio.dart';
 import 'package:venera/utils/data.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:webdav_client/webdav_client.dart' hide File;
 import 'package:webdav_client/webdav_client.dart' as webdav show File;
 import 'package:venera/utils/translations.dart';
@@ -282,7 +283,7 @@ class DataSync with ChangeNotifier {
   static bool isRemoteNewerError(String? message) =>
       message != null && message.startsWith(remoteNewerPrefix);
 
-  static const String remoteNewerPrefix = 'REMOTE_BACKUP_NEWER:';
+  static const String remoteNewerPrefix = remoteNewerBackupPrefix;
 
   Future<Res<bool>> uploadData({
     bool force = false,
@@ -387,8 +388,9 @@ class DataSync with ChangeNotifier {
     try {
       var config = _validateConfig();
       if (config == null) {
-        _lastError = 'Invalid WebDAV configuration';
-        return const Res.error('Invalid WebDAV configuration');
+        final message = formatUserError('Invalid WebDAV configuration');
+        _lastError = message;
+        return Res.error(message);
       }
       if (config.isEmpty) {
         task.update(message: 'WebDAV is not configured');
@@ -437,8 +439,10 @@ class DataSync with ChangeNotifier {
             task.update(message: 'Remote backup is newer ($detail)');
             return Res.error(msg);
           }
-          _lastError =
-              'Remote backup is newer ($detail). Download first or upload manually.';
+          _lastError = trUserError(
+            'Remote backup is newer (@detail). Download first or upload manually.',
+            {'detail': detail},
+          );
           return const Res(true);
         }
         uploadingVersion = nextBackupVersion(
@@ -474,7 +478,10 @@ class DataSync with ChangeNotifier {
             await client.remove(name);
           }
         } catch (e, s) {
-          task.addError('Uploaded backup but failed to prune old backups: $e');
+          final formatted = formatUserError(e);
+          task.addError(
+            'Uploaded backup but failed to prune old backups: $formatted',
+          );
           Log.error(
             "Upload Data",
             "Uploaded backup but failed to prune old backups: $e",
@@ -485,8 +492,9 @@ class DataSync with ChangeNotifier {
         return const Res(true);
       } catch (e, s) {
         Log.error("Upload Data", e, s);
-        _lastError = e.toString();
-        return Res.error(e.toString());
+        final message = formatUserError(e);
+        _lastError = message;
+        return Res.error(message);
       } finally {
         if (!uploaded &&
             uploadingVersion != null &&
@@ -529,8 +537,9 @@ class DataSync with ChangeNotifier {
     try {
       var config = _validateConfig();
       if (config == null) {
-        _lastError = 'Invalid WebDAV configuration';
-        return const Res.error('Invalid WebDAV configuration');
+        final message = formatUserError('Invalid WebDAV configuration');
+        _lastError = message;
+        return Res.error(message);
       }
       if (config.isEmpty) {
         task.update(message: 'WebDAV is not configured');
@@ -607,8 +616,9 @@ class DataSync with ChangeNotifier {
         return const Res(true);
       } catch (e, s) {
         Log.error("Data Sync", e, s);
-        _lastError = e.toString();
-        return Res.error(e.toString());
+        final message = formatUserError(e);
+        _lastError = message;
+        return Res.error(message);
       } finally {
         await downloadDirectory?.deleteIgnoreError(recursive: true);
       }

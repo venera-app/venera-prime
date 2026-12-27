@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/app_update.dart';
 import 'package:venera/foundation/background_tasks.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/utils/translations.dart';
 
 /// Owns update downloads independently of any route or dialog.
@@ -279,7 +280,7 @@ class AppUpdateService {
         );
       } catch (error) {
         await _discardReady(ready);
-        task.errors.add(error.toString());
+        task.errors.add(formatUserError(error));
         task.resultLabel = 'Download'.tl;
         task.onOpenResult = () {
           unawaited(
@@ -294,8 +295,9 @@ class AppUpdateService {
             ).then<void>(
               (_) {},
               onError: (Object error, StackTrace _) {
-                task.errors.add(error.toString());
-                task.setPresentation(message: '${'Update failed'.tl}\n$error');
+                final formatted = formatUserError(error);
+                task.errors.add(formatted);
+                task.setPresentation(message: '${'Update failed'.tl}\n$formatted');
               },
             ),
           );
@@ -303,7 +305,7 @@ class AppUpdateService {
         task.setPresentation(
           pinned: true,
           needsAttention: false,
-          message: '${'Update failed'.tl}\n$error',
+          message: '${'Update failed'.tl}\n${formatUserError(error)}',
         );
         return false;
       }
@@ -320,11 +322,12 @@ class AppUpdateService {
       return launched;
     } catch (error) {
       // Finished task errors remain inspectable while the Install action stays.
-      task.errors.add(error.toString());
+      final formatted = formatUserError(error);
+      task.errors.add(formatted);
       task.setPresentation(
         pinned: true,
         needsAttention: true,
-        message: '${'Update failed'.tl}\n$error',
+        message: '${'Update failed'.tl}\n$formatted',
       );
       return false;
     }

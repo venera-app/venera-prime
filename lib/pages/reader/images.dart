@@ -67,7 +67,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
       } catch (e) {
         if (!mounted) return;
         setState(() {
-          error = e.toString();
+          error = formatUserError(e);
           reader.isLoading = false;
           inProgress = false;
         });
@@ -102,7 +102,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
       } catch (e) {
         if (!mounted) return;
         setState(() {
-          error = e.toString();
+          error = formatUserError(e);
           reader.isLoading = false;
           inProgress = false;
         });

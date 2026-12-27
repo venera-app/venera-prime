@@ -73,14 +73,17 @@ class _ToastOverlay extends StatelessWidget {
                   children: [
                     if (icon != null) icon!.paddingRight(8),
                     Expanded(
-                      child: Text(
-                        message,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 220),
+                        child: SingleChildScrollView(
+                          child: Text(
+                            message,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                         ),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     if (trailing != null) trailing!.paddingLeft(8),
@@ -138,12 +141,40 @@ class OverlayWidgetState extends State<OverlayWidget> {
   }
 }
 
+class _ScrollableSelectableText extends StatelessWidget {
+  const _ScrollableSelectableText(
+    this.text, {
+    required this.maxHeight,
+    this.maxWidth,
+    this.textAlign,
+  });
+
+  final String text;
+  final double maxHeight;
+  final double? maxWidth;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: maxHeight,
+        maxWidth: maxWidth ?? double.infinity,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: SelectableText(text, textAlign: textAlign),
+      ),
+    );
+  }
+}
+
 void showDialogMessage(BuildContext context, String title, String message) {
   showDialog(
     context: context,
     builder: (context) => ContentDialog(
       title: title,
-      content: Text(message).paddingHorizontal(16),
+      content: _ScrollableSelectableText(message, maxHeight: 360),
       actions: [FilledButton(onPressed: context.pop, child: Text("OK".tl))],
     ),
   );

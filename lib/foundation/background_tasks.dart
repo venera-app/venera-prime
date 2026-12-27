@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:venera/utils/error_message.dart';
 
 enum BackgroundTaskStatus { running, completed, failed, cancelled }
 
@@ -94,7 +95,7 @@ class BackgroundTask extends ChangeNotifier {
 
   void fail(Object error) {
     if (!isRunning) return;
-    errors.add(error.toString());
+    errors.add(formatUserError(error));
     status = cancelRequested
         ? BackgroundTaskStatus.cancelled
         : BackgroundTaskStatus.failed;

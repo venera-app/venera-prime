@@ -17,6 +17,7 @@ import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/network/app_dio.dart';
 import 'package:venera/network/images.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/file_type.dart';
 import 'package:venera/utils/io.dart';
@@ -2487,7 +2488,7 @@ Future<Res<T>> _runWithRetry<T>(
       return Res(await task());
     } catch (e) {
       if (i == attempts - 1) {
-        return Res.error(e.toString());
+        return Res.error(formatUserError(e));
       }
       final delay =
           downloadRetryDelayForTest?.call(i) ??

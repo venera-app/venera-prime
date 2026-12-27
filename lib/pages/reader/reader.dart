@@ -22,6 +22,7 @@ import 'package:venera/components/window_frame.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/cache_manager.dart';
+import 'package:venera/utils/error_message.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/consts.dart';
@@ -215,7 +216,7 @@ class _ReaderState extends State<Reader>
           }
         } catch (error, stack) {
           Log.error('Reload Image', error, stack);
-          if (mounted) context.showMessage(message: error.toString());
+          if (mounted) context.showMessage(message: formatUserError(error));
         }
         return;
       }
@@ -239,7 +240,7 @@ class _ReaderState extends State<Reader>
         await (state as _ComicImageState).reload();
       } catch (error, stack) {
         Log.error('Reload Image', error, stack);
-        if (mounted) context.showMessage(message: error.toString());
+        if (mounted) context.showMessage(message: formatUserError(error));
       }
     }
   }
@@ -1315,7 +1316,7 @@ Future<void> _saveReaderImage(
   } catch (e, s) {
     Log.error('Reader', 'Failed to save image: $e', s);
     if (context.mounted) {
-      context.showMessage(message: e.toString());
+      context.showMessage(message: formatUserError(e));
     }
   }
 }
