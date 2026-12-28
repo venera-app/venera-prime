@@ -24,6 +24,20 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 enum LocalFavoriteFilter { all, favorited, notFavorited }
 
+const _favoriteFilterOptions = [
+  (filter: LocalFavoriteFilter.all, suffix: 'all', label: 'All'),
+  (
+    filter: LocalFavoriteFilter.favorited,
+    suffix: 'favorited',
+    label: 'Favorited',
+  ),
+  (
+    filter: LocalFavoriteFilter.notFavorited,
+    suffix: 'not-favorited',
+    label: 'Not favorited',
+  ),
+];
+
 class LocalComicsPage extends StatefulWidget {
   const LocalComicsPage({super.key});
 
@@ -221,6 +235,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   int? folder;
   bool uncategorized = false;
   bool customOrder = false;
+  bool showFavoriteFilter = false;
   LocalFavoriteFilter favoriteFilter = LocalFavoriteFilter.all;
 
   String keyword = "";
@@ -230,6 +245,12 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   bool multiSelectMode = false;
 
   Map<LocalComic, bool> selectedComics = {};
+
+  void _setFavoriteFilter(LocalFavoriteFilter value) {
+    if (favoriteFilter == value) return;
+    favoriteFilter = value;
+    update();
+  }
 
   void update() {
     if (!mounted) return;
@@ -691,6 +712,20 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
             text: 'Sort folders'.tl,
             onClick: () => _reorder(folders: true),
           ),
+          MenuEntry(
+            key: const ValueKey('local-fav-filter-menu'),
+            icon: Icons.favorite_outline,
+            text: 'Favorite status'.tl,
+            subEntries: [
+              for (final option in _favoriteFilterOptions)
+                MenuEntry(
+                  key: ValueKey('local-fav-filter-${option.suffix}'),
+                  text: option.label.tl,
+                  checked: favoriteFilter == option.filter,
+                  onClick: () => _setFavoriteFilter(option.filter),
+                ),
+            ],
+          ),
           if (folder != null) ...[
             MenuEntry(
               icon: Icons.edit_outlined,
@@ -812,7 +847,22 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
               padding: const EdgeInsets.all(8),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final chips = <Widget>[
+                  final toggleButton = IconButton(
+                    key: const ValueKey('local-fav-filter-toggle'),
+                    tooltip: 'Favorite status'.tl,
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      showFavoriteFilter
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        showFavoriteFilter = !showFavoriteFilter;
+                      });
+                    },
+                  );
+                  final coreChips = <Widget>[
                     ChoiceChip(
                       label: Text('All'.tl),
                       selected: folder == null && !uncategorized,
@@ -831,6 +881,8 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                         update();
                       },
                     ),
+                  ];
+                  final folderChips = <Widget>[
                     for (final f in LocalManager().library.folders)
                       ChoiceChip(
                         label: Text(
@@ -849,74 +901,70 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   if (columns == -1) {
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      child: Row(spacing: 8, children: chips),
+                      child: Row(
+                        spacing: 8,
+                        children: [...coreChips, toggleButton, ...folderChips],
+                      ),
                     );
                   }
-                  return Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
+                  if (columns == 0) {
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [...coreChips, toggleButton, ...folderChips],
+                    );
+                  }
+                  final allChips = [...coreChips, ...folderChips];
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final chip in chips)
-                        if (columns == 0)
-                          chip
-                        else
-                          SizedBox(
-                            width:
-                                (constraints.maxWidth - (columns - 1) * 8) /
-                                columns,
-                            child: chip,
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (context, innerConstraints) => Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              for (final chip in allChips)
+                                SizedBox(
+                                  width:
+                                      (innerConstraints.maxWidth -
+                                          (columns - 1) * 8) /
+                                      columns,
+                                  child: chip,
+                                ),
+                            ],
                           ),
+                        ),
+                      ),
+                      toggleButton,
                     ],
                   );
                 },
               ),
             ),
           ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Icon(
-                      Icons.favorite_outline,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                    for (final option in const [
-                      (
-                        LocalFavoriteFilter.all,
-                        'local-fav-filter-all',
-                        'All',
-                      ),
-                      (
-                        LocalFavoriteFilter.favorited,
-                        'local-fav-filter-favorited',
-                        'Favorited',
-                      ),
-                      (
-                        LocalFavoriteFilter.notFavorited,
-                        'local-fav-filter-not-favorited',
-                        'Not favorited',
-                      ),
-                    ])
-                      ChoiceChip(
-                        key: ValueKey(option.$2),
-                        label: Text(option.$3.tl),
-                        selected: favoriteFilter == option.$1,
-                        onSelected: (_) {
-                          if (favoriteFilter == option.$1) return;
-                          favoriteFilter = option.$1;
-                          update();
-                        },
-                      ),
-                  ],
+          if (showFavoriteFilter)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      for (final option in _favoriteFilterOptions)
+                        ChoiceChip(
+                          key: ValueKey('local-fav-chip-${option.suffix}'),
+                          label: Text(option.label.tl),
+                          selected: favoriteFilter == option.filter,
+                          onSelected: (_) => _setFavoriteFilter(option.filter),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
           SliverGridComics(
             itemWrapper: (c, child) {
               final comic = c as LocalComic;

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venera/components/components.dart';
 import 'package:venera/components/window_frame.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
@@ -694,24 +695,116 @@ void main() {
           await tester.runAsync(() => temp.delete(recursive: true));
         });
 
-        await tester.pumpWidget(
-          MaterialApp(
-            navigatorKey: App.rootNavigatorKey,
-            builder: (context, child) => WindowFrame(child!),
-            home: const LocalComicsPage(),
-          ),
+        Future<void> pumpLocalComicsPage() async {
+          await tester.pumpWidget(
+            MaterialApp(
+              navigatorKey: App.rootNavigatorKey,
+              builder: (context, child) => WindowFrame(child!),
+              home: const LocalComicsPage(),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        final toggleFinder = find.byKey(
+          const ValueKey('local-fav-filter-toggle'),
         );
+
+        void expectToggleArrow(IconData icon) {
+          expect(
+            find.descendant(of: toggleFinder, matching: find.byIcon(icon)),
+            findsOneWidget,
+          );
+        }
+
+        void expectCheckOn(String keyName, {bool expected = true}) {
+          expect(
+            find.descendant(
+              of: find.byKey(ValueKey(keyName)),
+              matching: find.byIcon(Icons.check),
+            ),
+            expected ? findsOneWidget : findsNothing,
+          );
+        }
+
+        Future<void> openFavoriteFilterMenu() async {
+          await tester.tap(find.byType(MenuButton).first);
+          await tester.pumpAndSettle();
+          final sortFoldersY = tester.getTopLeft(find.text('Sort folders')).dy;
+          final favMenuFinder = find.byKey(
+            const ValueKey('local-fav-filter-menu'),
+          );
+          expect(favMenuFinder, findsOneWidget);
+          expect(tester.getTopLeft(favMenuFinder).dy, greaterThan(sortFoldersY));
+          await tester.tap(favMenuFinder);
+          await tester.pumpAndSettle();
+        }
+
+        await pumpLocalComicsPage();
+
+        // Persistent favorite filter row is collapsed by default; arrow sits next to Uncategorized and points down.
+        expect(toggleFinder, findsOneWidget);
+        expectToggleArrow(Icons.keyboard_arrow_down);
+        final uncategorizedRight = tester.getTopRight(find.text('Uncategorized')).dx;
+        final toggleLeft = tester.getTopLeft(toggleFinder).dx;
+        expect(toggleLeft - uncategorizedRight, lessThan(80));
+        expect(find.byKey(const ValueKey('local-fav-chip-all')), findsNothing);
+        expect(find.byKey(const ValueKey('local-fav-filter-all')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('local-fav-filter-favorited')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('local-fav-filter-not-favorited')),
+          findsNothing,
+        );
+
+        // Expand inline filter row via arrow: flips up, no heart icon, stays synced with menu.
+        await tester.tap(toggleFinder);
         await tester.pumpAndSettle();
-
-        // Default: All shows both comics.
-        expect(find.text('Favorited Comic'), findsOneWidget);
-        expect(find.text('Plain Comic'), findsOneWidget);
-
-        // Favorited: shows only Favorited Comic.
-        await tester.tap(find.byKey(const ValueKey('local-fav-filter-favorited')));
+        expectToggleArrow(Icons.keyboard_arrow_up);
+        expect(find.byIcon(Icons.favorite_outline), findsNothing);
+        expect(find.byKey(const ValueKey('local-fav-chip-all')), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('local-fav-chip-favorited')));
         await tester.pumpAndSettle();
         expect(find.text('Favorited Comic'), findsOneWidget);
         expect(find.text('Plain Comic'), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('local-fav-chip-all')));
+        await tester.pumpAndSettle();
+        expect(find.text('Favorited Comic'), findsOneWidget);
+        expect(find.text('Plain Comic'), findsOneWidget);
+
+        // Collapse again via arrow.
+        await tester.tap(toggleFinder);
+        await tester.pumpAndSettle();
+        expectToggleArrow(Icons.keyboard_arrow_down);
+        expect(find.byKey(const ValueKey('local-fav-chip-all')), findsNothing);
+
+        // Default: All shows both comics and is checked in submenu.
+        expect(find.text('Favorited Comic'), findsOneWidget);
+        expect(find.text('Plain Comic'), findsOneWidget);
+
+        await openFavoriteFilterMenu();
+        expectCheckOn('local-fav-filter-all');
+        expectCheckOn('local-fav-filter-favorited', expected: false);
+
+        // System back from submenu returns to parent menu.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Sort folders'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('local-fav-filter-menu')));
+        await tester.pumpAndSettle();
+
+        // Favorited: shows only Favorited Comic and moves checkmark.
+        await tester.tap(
+          find.byKey(const ValueKey('local-fav-filter-favorited')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Favorited Comic'), findsOneWidget);
+        expect(find.text('Plain Comic'), findsNothing);
+
+        await openFavoriteFilterMenu();
+        expectCheckOn('local-fav-filter-favorited');
 
         // Not favorited: shows only Plain Comic.
         await tester.tap(
@@ -725,7 +818,17 @@ void main() {
         expect(favorites.isExist('fav-1', ComicType.local), isTrue);
         expect(favorites.isExist('unfav-1', ComicType.local), isFalse);
 
-        // Back to All: shows both again.
+        // Leaving and re-entering the page resets filter back to All and collapsed.
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpAndSettle();
+        await pumpLocalComicsPage();
+        expect(find.text('Favorited Comic'), findsOneWidget);
+        expect(find.text('Plain Comic'), findsOneWidget);
+        expectToggleArrow(Icons.keyboard_arrow_down);
+        expect(find.byKey(const ValueKey('local-fav-chip-all')), findsNothing);
+
+        await openFavoriteFilterMenu();
+        expectCheckOn('local-fav-filter-all');
         await tester.tap(find.byKey(const ValueKey('local-fav-filter-all')));
         await tester.pumpAndSettle();
         expect(find.text('Favorited Comic'), findsOneWidget);
