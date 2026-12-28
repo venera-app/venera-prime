@@ -8,6 +8,45 @@ class AppSettings extends StatefulWidget {
 }
 
 class _AppSettingsState extends State<AppSettings> {
+  int? _scheduledPopupToken;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _maybeOpenPopupForSearchTarget();
+  }
+
+  void _maybeOpenPopupForSearchTarget() {
+    final scope = SettingsSearchScope.maybeOf(context);
+    final target = scope?.target;
+    if (target == null || target.isHandled) return;
+    if (target.categoryIndex != 4 || target.titleKey != 'Auto Sync Data') {
+      return;
+    }
+    if (_scheduledPopupToken == target.token) return;
+    _scheduledPopupToken = target.token;
+
+    final query = scope!.query;
+    final aliasMatchedTitles = scope.aliasMatchedTitles;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || target.isHandled) return;
+      if (!target.claim()) return;
+      final popupTarget = SettingsSearchTarget(
+        categoryIndex: 4,
+        titleKey: target.titleKey,
+        token: target.token,
+      );
+      unawaited(
+        showWebdavSettings(
+          context,
+          searchQuery: query,
+          searchTarget: popupTarget,
+          aliasMatchedTitles: aliasMatchedTitles,
+        ),
+      );
+    });
+  }
+
   Future<void> _cleanAbandonedDownload() async {
     try {
       final folders = await LocalManager().abandonedDownloads();
@@ -1312,8 +1351,23 @@ class _LogsPageState extends State<LogsPage> {
   }
 }
 
-Future<void> showWebdavSettings(BuildContext context) =>
-    showPopUpWidget<void>(context, const _WebdavSetting());
+Future<void> showWebdavSettings(
+  BuildContext context, {
+  String searchQuery = '',
+  SettingsSearchTarget? searchTarget,
+  Map<int, Set<String>> aliasMatchedTitles = const {},
+}) => showPopUpWidget<void>(
+  context,
+  SettingsSearchScope(
+    query: searchQuery,
+    target: searchTarget,
+    aliasMatchedTitles: aliasMatchedTitles,
+    child: const _SettingsCategoryScope(
+      categoryIndex: 4,
+      child: _WebdavSetting(),
+    ),
+  ),
+);
 
 class _WebdavSetting extends StatefulWidget {
   const _WebdavSetting();
@@ -1519,7 +1573,7 @@ class _WebdavSettingState extends State<_WebdavSetting> {
             const SizedBox(height: 12),
             ListTile(
               leading: Icon(Icons.sync),
-              title: Text("Auto Sync Data".tl),
+              title: HighlightedText(text: "Auto Sync Data".tl),
               contentPadding: EdgeInsets.zero,
               trailing: Switch(value: autoSync, onChanged: onAutoSyncChanged),
             ),

@@ -671,6 +671,56 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
+
+    testWidgets(
+      'tapping Auto Sync Data opens WebDAV popup and highlights it in orange under zh-CN',
+      (tester) async {
+        final prevLang = appdata.settings['language'];
+        final prevWebdav = appdata.settings['webdav'];
+        appdata.settings['language'] = 'zh-CN';
+        appdata.settings['webdav'] = <String>[];
+        addTearDown(() {
+          appdata.settings['language'] = prevLang;
+          appdata.settings['webdav'] = prevWebdav;
+        });
+
+        await pumpSettingsWithLocalTemp(tester, const Size(1000, 600));
+        final searchField = find.byKey(const Key('settings-search-field'));
+        await tester.enterText(searchField, 'Auto Sync Data');
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.byType(ListTile).first,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Webdav'), findsOneWidget);
+        final popupOrange = tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byType(PopUpWidgetScaffold),
+                matching: find.byType(Text),
+              ),
+            )
+            .where((t) {
+              final c = t.style?.color;
+              return c == Colors.orange.shade800 || c == Colors.orange.shade400;
+            })
+            .map((t) => t.data)
+            .toList();
+        expect(popupOrange, contains('自动同步数据'));
+
+        // Closing the popup must NOT reopen it on AppSettings.
+        App.rootPop();
+        await tester.pumpAndSettle();
+        expect(find.text('Webdav'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   });
 
   group('BlurEffect, SliverAppbar, and AppPageRoute optimizations', () {
