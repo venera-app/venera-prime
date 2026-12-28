@@ -57,6 +57,7 @@ class ComicTile extends StatelessWidget {
     required this.comic,
     this.enableLongPressed = true,
     this.badge,
+    this.descriptionOverride,
     this.menuOptions,
     this.onTap,
     this.onLongPressed,
@@ -68,6 +69,10 @@ class ComicTile extends StatelessWidget {
   final bool enableLongPressed;
 
   final String? badge;
+
+  final String? descriptionOverride;
+
+  String get _effectiveDescription => descriptionOverride ?? comic.description;
 
   final List<MenuEntry>? menuOptions;
 
@@ -307,7 +312,7 @@ class ComicTile extends StatelessWidget {
                         ? comic.title.replaceAll("\n", "")
                         : "[${comic.maxPage}P]${comic.title.replaceAll("\n", "")}",
                     subtitle: comic.subtitle ?? '',
-                    description: comic.description,
+                    description: _effectiveDescription,
                     badge: badge ?? comic.language,
                     tags: comic.tags,
                     maxLines: 2,
@@ -370,8 +375,9 @@ class ComicTile extends StatelessWidget {
                         final subtitle = comic.subtitle
                             ?.replaceAll('\n', '')
                             .trim();
-                        final text = comic.description.isNotEmpty
-                            ? comic.description.split('|').join('\n')
+                        final rawDescription = _effectiveDescription;
+                        final text = rawDescription.isNotEmpty
+                            ? rawDescription.split('|').join('\n')
                             : (subtitle?.isNotEmpty == true ? subtitle : null);
                         final fortSize = constraints.maxWidth < 80
                             ? 8.0
@@ -797,6 +803,7 @@ class SliverGridComics extends StatefulWidget {
     required this.comics,
     this.onLastItemBuild,
     this.badgeBuilder,
+    this.descriptionBuilder,
     this.menuBuilder,
     this.onTap,
     this.onLongPressed,
@@ -814,6 +821,8 @@ class SliverGridComics extends StatefulWidget {
   final void Function()? onLastItemBuild;
 
   final String? Function(Comic)? badgeBuilder;
+
+  final String? Function(Comic)? descriptionBuilder;
 
   final List<MenuEntry> Function(Comic)? menuBuilder;
 
@@ -894,6 +903,7 @@ class _SliverGridComicsState extends State<SliverGridComics> {
       itemWrapper: widget.itemWrapper,
       onLastItemBuild: widget.onLastItemBuild,
       badgeBuilder: widget.badgeBuilder,
+      descriptionBuilder: widget.descriptionBuilder,
       menuBuilder: widget.menuBuilder,
       onTap: widget.onTap,
       onLongPressed: widget.onLongPressed,
@@ -907,6 +917,7 @@ class _SliverGridComics extends StatelessWidget {
     required this.heroIDs,
     this.onLastItemBuild,
     this.badgeBuilder,
+    this.descriptionBuilder,
     this.menuBuilder,
     this.onTap,
     this.onLongPressed,
@@ -926,6 +937,8 @@ class _SliverGridComics extends StatelessWidget {
 
   final String? Function(Comic)? badgeBuilder;
 
+  final String? Function(Comic)? descriptionBuilder;
+
   final List<MenuEntry> Function(Comic)? menuBuilder;
 
   final void Function(Comic, int heroID)? onTap;
@@ -940,12 +953,14 @@ class _SliverGridComics extends StatelessWidget {
           onLastItemBuild?.call();
         }
         var badge = badgeBuilder?.call(comics[index]);
+        var description = descriptionBuilder?.call(comics[index]);
         var isSelected = selection == null
             ? false
             : selection![comics[index]] ?? false;
         var comic = ComicTile(
           comic: comics[index],
           badge: badge,
+          descriptionOverride: description,
           menuOptions: menuBuilder?.call(comics[index]),
           onTap: onTap != null
               ? () => onTap!(comics[index], heroIDs[index])

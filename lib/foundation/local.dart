@@ -1030,16 +1030,60 @@ class LocalManager with ChangeNotifier {
 
   late LocalLibrary library;
 
-  List<LocalComic> getComics(LocalSortType sortType) {
-    var res = _db.select('''
-      SELECT * FROM comics
-      ORDER BY
-        ${sortType.value == 'name' ? 'title' : 'created_at'}
-        ${sortType.value == 'time_asc' ? 'ASC' : 'DESC'}
-      ;
-    ''');
-    return res.map((row) => LocalComic.fromRow(row)).toList();
+  static void _sortByDisplayTime(
+    List<LocalComic> comics, {
+    required bool descending,
+    Map<(String, int), DateTime>? historyTimes,
+  }) {
+    if (comics.length <= 1) return;
+    final resolvedTimes = historyTimes ?? HistoryManager().getAllTimes();
+    DateTime effectiveTime(LocalComic comic) =>
+        resolvedTimes[(comic.id, comic.comicType.value)] ?? comic.createdAt;
+    comics.sort((a, b) {
+      final timeCmp = effectiveTime(a).compareTo(effectiveTime(b));
+      if (timeCmp != 0) return descending ? -timeCmp : timeCmp;
+      final createdCmp = a.createdAt.compareTo(b.createdAt);
+      if (createdCmp != 0) return descending ? -createdCmp : createdCmp;
+      if (a.comicType == ComicType.local && b.comicType == ComicType.local) {
+        final aId = int.tryParse(a.id);
+        final bId = int.tryParse(b.id);
+        if (aId != null && bId != null && aId != bId) {
+          return descending ? bId.compareTo(aId) : aId.compareTo(bId);
+        }
+      }
+      return a.title.compareTo(b.title);
+    });
   }
+
+  List<LocalComic> _queryComics({
+    required LocalSortType sortType,
+    String? whereClause,
+    List<Object?> params = const [],
+    Map<(String, int), DateTime>? historyTimes,
+  }) {
+    final where = whereClause == null ? '' : 'WHERE $whereClause';
+    final column = sortType == LocalSortType.name ? 'title' : 'created_at';
+    final direction = sortType == LocalSortType.timeAsc ? 'ASC' : 'DESC';
+    final res = _db.select('''
+      SELECT * FROM comics
+      $where
+      ORDER BY $column $direction;
+    ''', params);
+    final comics = res.map((row) => LocalComic.fromRow(row)).toList();
+    if (sortType != LocalSortType.name) {
+      _sortByDisplayTime(
+        comics,
+        descending: sortType == LocalSortType.timeDesc,
+        historyTimes: historyTimes,
+      );
+    }
+    return comics;
+  }
+
+  List<LocalComic> getComics(
+    LocalSortType sortType, {
+    Map<(String, int), DateTime>? historyTimes,
+  }) => _queryComics(sortType: sortType, historyTimes: historyTimes);
 
   LocalComic? find(String id, ComicType comicType) {
     final res = _db.select(
@@ -1066,12 +1110,8 @@ class LocalManager with ChangeNotifier {
   }
 
   List<LocalComic> getRecent() {
-    final res = _db.select('''
-      SELECT * FROM comics
-      ORDER BY created_at DESC
-      LIMIT 20;
-    ''');
-    return res.map((row) => LocalComic.fromRow(row)).toList();
+    final comics = getComics(LocalSortType.timeDesc);
+    return comics.length > 20 ? comics.sublist(0, 20) : comics;
   }
 
   int get count {
@@ -1095,17 +1135,16 @@ class LocalManager with ChangeNotifier {
     return LocalComic.fromRow(res.first);
   }
 
-  List<LocalComic> search(String keyword) {
-    final res = _db.select(
-      '''
-      SELECT * FROM comics
-      WHERE title LIKE ? OR tags LIKE ? OR subtitle LIKE ?
-      ORDER BY created_at DESC;
-    ''',
-      ['%$keyword%', '%$keyword%', '%$keyword%'],
-    );
-    return res.map((row) => LocalComic.fromRow(row)).toList();
-  }
+  List<LocalComic> search(
+    String keyword, {
+    LocalSortType sortType = LocalSortType.timeDesc,
+    Map<(String, int), DateTime>? historyTimes,
+  }) => _queryComics(
+    sortType: sortType,
+    whereClause: 'title LIKE ? OR tags LIKE ? OR subtitle LIKE ?',
+    params: ['%$keyword%', '%$keyword%', '%$keyword%'],
+    historyTimes: historyTimes,
+  );
 
   bool _inLibrary(String dir) => getComics(
     LocalSortType.timeDesc,
@@ -2361,7 +2400,7 @@ enum LocalSortType {
         return type;
       }
     }
-    return name;
+    return timeDesc;
   }
 }
 

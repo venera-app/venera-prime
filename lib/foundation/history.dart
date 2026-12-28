@@ -145,12 +145,14 @@ class History implements Comic {
     return words.every(text.contains);
   }
 
-  String get lastReadTime {
-    final local = time.toLocal();
-    String pad(int value) => value.toString().padLeft(2, '0');
+  static String formatTime(DateTime value) {
+    final local = value.toLocal();
+    String pad(int number) => number.toString().padLeft(2, '0');
     return '${local.year}-${pad(local.month)}-${pad(local.day)} '
         '${pad(local.hour)}:${pad(local.minute)}';
   }
+
+  String get lastReadTime => formatTime(time);
 
   @override
   String get description {
@@ -451,6 +453,22 @@ class HistoryManager with ChangeNotifier {
       return null;
     }
     return History.fromRow(res.first);
+  }
+
+  /// Returns a snapshot of last-read timestamps keyed by `(id, type)`.
+  Map<(String, int), DateTime> getAllTimes() {
+    if (!isInitialized) return const {};
+    final res = _db.select('SELECT id, type, time FROM history;');
+    final map = <(String, int), DateTime>{};
+    for (final row in res) {
+      final id = row['id'] as String?;
+      final type = row['type'] as int?;
+      final time = row['time'] as int?;
+      if (id != null && type != null && time != null) {
+        map[(id, type)] = DateTime.fromMillisecondsSinceEpoch(time);
+      }
+    }
+    return map;
   }
 
   List<History> getAll() {

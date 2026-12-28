@@ -264,7 +264,7 @@ class ImportComic {
               LEFT JOIN DOWNLOADS DL
               ON DL.GID = DN.GID
               WHERE DL.LABEL ${tag == '' ? 'IS NULL' : '= ?'} AND DL.STATE = 3
-              ORDER BY DL.TIME DESC
+              ORDER BY DL.TIME ASC
             """, tag == '' ? const [] : [tag]).toList();
 
         var validComics = await validateComics(comicList);
@@ -299,6 +299,7 @@ class ImportComic {
       copyToLocal,
       controller: controller,
       isCancelled: () => session.cancelled,
+      preserveCreateTime: true,
     );
   }
 
@@ -391,11 +392,8 @@ class ImportComic {
           controller.setProgress((i + 1) / entries.length);
           continue;
         }
-        var stat = await entry.stat();
-        if (session.cancelled) break;
         var result = await _checkSingleComic(
           entry,
-          createTime: validLocalModifiedTime(stat.modified),
           useRelativePath: true,
           isCancelled: () => session.cancelled,
         );
@@ -663,6 +661,7 @@ class ImportComic {
     bool copy, {
     LoadingDialogController? controller,
     bool Function()? isCancelled,
+    bool preserveCreateTime = false,
   }) async {
     final _ImportDialogSession? defaultSession = controller == null
         ? _ImportDialogSession()
@@ -698,7 +697,11 @@ class ImportComic {
           final managed =
               comicPath != localRoot &&
               path_utils.isWithin(localRoot, comicPath);
-          final toStore = managed == comic.managedByApp
+          final createdAt = preserveCreateTime
+              ? comic.createdAt
+              : DateTime.now();
+          final toStore =
+              managed == comic.managedByApp && createdAt == comic.createdAt
               ? comic
               : LocalComic(
                   id: comic.id,
@@ -711,7 +714,7 @@ class ImportComic {
                   cover: comic.cover,
                   comicType: comic.comicType,
                   downloadedChapters: comic.downloadedChapters,
-                  createdAt: comic.createdAt,
+                  createdAt: createdAt,
                   managedByApp: managed,
                 );
           LocalManager().add(toStore, id);
@@ -726,7 +729,7 @@ class ImportComic {
                 author: comic.subtitle,
                 type: comic.comicType,
                 tags: comic.tags,
-                favoriteTime: comic.createdAt,
+                favoriteTime: createdAt,
               ),
             );
           }

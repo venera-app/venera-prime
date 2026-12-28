@@ -8,6 +8,7 @@ import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/favorites.dart';
+import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
@@ -228,9 +229,10 @@ class _LocalComicSizeCache {
 final _comicSizeCache = _LocalComicSizeCache();
 
 class _LocalComicsPageState extends State<LocalComicsPage> {
-  late List<LocalComic> comics;
+  List<LocalComic> comics = const [];
 
   late LocalSortType sortType;
+  Map<(String, int), DateTime> _historyTimes = const {};
 
   int? folder;
   bool uncategorized = false;
@@ -254,9 +256,14 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   void update() {
     if (!mounted) return;
     final placements = LocalManager().library.placements;
+    _historyTimes = HistoryManager().getAllTimes();
     final items = keyword.isEmpty
-        ? LocalManager().getComics(sortType)
-        : LocalManager().search(keyword);
+        ? LocalManager().getComics(sortType, historyTimes: _historyTimes)
+        : LocalManager().search(
+            keyword,
+            sortType: sortType,
+            historyTimes: _historyTimes,
+          );
     items.removeWhere((c) {
       final assigned = placements[(c.id, c.comicType.value)]?.folder;
       return uncategorized
@@ -496,12 +503,12 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   @override
   void initState() {
     _comicSizeCache.onMount();
-    var sort = appdata.implicitData["local_sort"] ?? "name";
+    var sort = appdata.implicitData["local_sort"] ?? LocalSortType.timeDesc.value;
     sortType = LocalSortType.fromString(sort);
     customOrder = appdata.implicitData['local_custom_order'] == true;
-    comics = LocalManager().getComics(sortType);
     update();
     LocalManager().addListener(update);
+    HistoryManager().addListener(update);
     LocalFavoritesManager().addListener(update);
     ComicSourceManager().addListener(update);
     super.initState();
@@ -511,6 +518,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   void dispose() {
     _comicSizeCache.onDispose();
     LocalManager().removeListener(update);
+    HistoryManager().removeListener(update);
     LocalFavoritesManager().removeListener(update);
     ComicSourceManager().removeListener(update);
     super.dispose();
@@ -534,16 +542,16 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                 child: Column(
                   children: [
                     RadioListTile<LocalSortType>(
-                      title: Text("Name".tl),
-                      value: LocalSortType.name,
+                      title: Text("Date Desc".tl),
+                      value: LocalSortType.timeDesc,
                     ),
                     RadioListTile<LocalSortType>(
                       title: Text("Date".tl),
                       value: LocalSortType.timeAsc,
                     ),
                     RadioListTile<LocalSortType>(
-                      title: Text("Date Desc".tl),
-                      value: LocalSortType.timeDesc,
+                      title: Text("Name".tl),
+                      value: LocalSortType.name,
                     ),
                   ],
                 ),
@@ -907,6 +915,16 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
             ),
           ),
           SliverGridComics(
+            descriptionBuilder: (c) {
+              final comic = c as LocalComic;
+              final time =
+                  _historyTimes[(comic.id, comic.comicType.value)] ??
+                  comic.createdAt;
+              final timeText = History.formatTime(time);
+              return comic.descriptionText.isEmpty
+                  ? timeText
+                  : '$timeText\n${comic.descriptionText}';
+            },
             itemWrapper: (c, child) {
               final comic = c as LocalComic;
               final source =
