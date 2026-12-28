@@ -259,21 +259,28 @@ class MainActivity : FlutterFragmentActivity() {
                     try {
                         val jpeg = encodePixelsToJpeg(pixels, width, height, format, quality)
                         runOnUiThread {
-                            if (!isActivityDestroyed.get() && !isDestroyed && !isFinishing) {
-                                res.success(jpeg)
+                            try {
+                                if (!isActivityDestroyed.get() && !isDestroyed && !isFinishing) {
+                                    res.success(jpeg)
+                                } else {
+                                    res.error("destroyed", "Activity is destroyed", null)
+                                }
+                            } catch (_: Throwable) {
                             }
                         }
                     } catch (e: Throwable) {
                         runOnUiThread {
-                            if (!isActivityDestroyed.get() && !isDestroyed && !isFinishing) {
+                            try {
                                 res.error("encode_error", e.message, null)
+                            } catch (_: Throwable) {
                             }
                         }
                     }
                 }
             } catch (_: RejectedExecutionException) {
-                if (!isActivityDestroyed.get() && !isDestroyed && !isFinishing) {
+                try {
                     res.error("destroyed", "Image encoder is shutting down", null)
+                } catch (_: Throwable) {
                 }
             }
         }

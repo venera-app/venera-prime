@@ -195,7 +195,7 @@ abstract final class PdfImport {
     if (rotation != PdfPageRotation.none) return false;
     if (clippedBounds == null || clippedBounds.isEmpty) return false;
     if (imageWidth <= 0 || imageHeight <= 0) return false;
-    if (imageWidth * imageHeight > maxPixels) return false;
+    if (imageWidth > maxPixels ~/ imageHeight) return false;
     final pageArea = pageWidth * pageHeight;
     if (pageArea <= 0 || !pageArea.isFinite) return false;
     final visibleArea = clippedBounds.width * clippedBounds.height;
@@ -370,8 +370,10 @@ abstract final class PdfImport {
     int quality = defaultJpegQuality,
   }) async {
     if (App.isAndroid &&
-        width * height <= maxPixels &&
-        width * height <= maxNativeEncodePixels) {
+        width > 0 &&
+        height > 0 &&
+        width <= maxPixels ~/ height &&
+        width <= maxNativeEncodePixels ~/ height) {
       try {
         final encoded = await _imageEncodeChannel.invokeMethod<Uint8List>(
           'encodeJpeg',
@@ -502,7 +504,7 @@ abstract final class PdfImport {
               if (meta.ref.width <= 0 || meta.ref.height <= 0) {
                 return plainImage;
               }
-              if (meta.ref.width * meta.ref.height > maxRenderPixels) {
+              if (meta.ref.width > maxRenderPixels ~/ meta.ref.height) {
                 return plainImage;
               }
               if (pdfium.FPDFPageObj_GetMatrix(obj, matrix) == 0) {
@@ -666,28 +668,29 @@ abstract final class PdfImport {
     required int maxBytes,
     bool Function()? isCancelled,
   }) async {
-    final input = source.openSync();
+    final input = await source.open();
     try {
-      final target = File(destinationPath)..createSync(recursive: true);
-      final output = target.openSync(mode: FileMode.write);
+      final target = File(destinationPath);
+      await target.create(recursive: true);
+      final output = await target.open(mode: FileMode.write);
       var total = 0;
       try {
         while (true) {
           _checkCancelled(isCancelled);
-          final chunk = input.readSync(64 * 1024);
+          final chunk = await input.read(256 * 1024);
           if (chunk.isEmpty) break;
           total += chunk.length;
           if (total > maxBytes) {
             throw PdfImportException(trUserError('PDF file is too large.'));
           }
-          output.writeFromSync(chunk);
+          await output.writeFrom(chunk);
         }
-        output.flushSync();
+        await output.flush();
       } finally {
-        output.closeSync();
+        await output.close();
       }
     } finally {
-      input.closeSync();
+      await input.close();
     }
   }
 

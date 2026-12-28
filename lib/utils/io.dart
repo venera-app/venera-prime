@@ -170,6 +170,36 @@ String sanitizeFileName(String fileName, {String? dir, int? maxLength}) {
   if (trimmedFileName.length > length) {
     trimmedFileName = trimmedFileName.substring(0, length);
   }
+  // Ensure UTF-8 byte length fits POSIX/Android NAME_MAX (255 bytes) for CJK names.
+  final maxBytes = maxLength != null ? length : length.clamp(1, 255);
+  if (utf8.encode(trimmedFileName).length > maxBytes) {
+    final buffer = StringBuffer();
+    var usedBytes = 0;
+    for (final rune in trimmedFileName.runes) {
+      final char = String.fromCharCode(rune);
+      final charBytes = utf8.encode(char).length;
+      if (usedBytes + charBytes > maxBytes) break;
+      buffer.write(char);
+      usedBytes += charBytes;
+    }
+    trimmedFileName = buffer.toString().trim();
+    while (trimmedFileName.endsWith('.')) {
+      trimmedFileName = trimmedFileName.substring(0, trimmedFileName.length - 1);
+    }
+  }
+  if (trimmedFileName.isEmpty) {
+    throw Exception('Invalid File Name: Empty length.');
+  }
+  // Prefix Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9).
+  final baseStem = trimmedFileName.split('.').first.trim().toUpperCase();
+  if (RegExp(r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$').hasMatch(baseStem)) {
+    final prefixed = '_$trimmedFileName';
+    if (utf8.encode(prefixed).length <= maxBytes) {
+      trimmedFileName = prefixed;
+    } else {
+      trimmedFileName = '_${trimmedFileName.substring(0, trimmedFileName.length - 1)}';
+    }
+  }
   return trimmedFileName;
 }
 

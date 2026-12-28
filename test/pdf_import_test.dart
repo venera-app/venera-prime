@@ -9,6 +9,7 @@ import 'package:pdfrx_engine/pdfrx_engine.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/utils/error_message.dart';
+import 'package:venera/utils/io.dart' show sanitizeFileName;
 import 'package:venera/utils/pdf_import.dart';
 
 import 'support/test_translations.dart';
@@ -363,6 +364,32 @@ void main() {
         ),
         isFalse,
       );
+      // Huge dimensions whose 64-bit product overflows must still be rejected.
+      expect(
+        PdfImport.shouldUseEmbeddedImage(
+          imageCount: 1,
+          rotation: PdfPageRotation.none,
+          pageWidth: 1000,
+          pageHeight: 1400,
+          clippedBounds: const PdfRect(0, 1400, 1000, 0),
+          imageWidth: 0xFFFFFFFF,
+          imageHeight: 0xFFFFFFFF,
+        ),
+        isFalse,
+      );
+    });
+
+    test('sanitizeFileName caps UTF-8 bytes and prefixes Windows reserved names', () {
+      final longCjk = '漫' * 120; // 360 UTF-8 bytes, 120 UTF-16 code units
+      final sanitized = sanitizeFileName(longCjk);
+      expect(sanitized.length, lessThan(longCjk.length));
+      expect(sanitized.codeUnits.isNotEmpty, isTrue);
+      // Verify rune boundary safety (valid UTF-8) and byte cap.
+      expect(sanitized.length, lessThanOrEqualTo(85));
+      expect(sanitizeFileName('CON'), '_CON');
+      expect(sanitizeFileName('nul.pdf'), '_nul.pdf');
+      expect(sanitizeFileName('com1'), '_com1');
+      expect(sanitizeFileName('normal_comic'), 'normal_comic');
     });
 
     test(

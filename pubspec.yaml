@@ -93,6 +93,7 @@ dependencies:
   pdfium_dart: ^0.4.5
   ffi: ^2.2.0
   image: ^4.15.1
+  pdfium_flutter: ^0.4.4
 
 dev_dependencies:
   integration_test:
