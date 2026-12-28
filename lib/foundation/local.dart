@@ -935,10 +935,20 @@ class LocalManager with ChangeNotifier {
       ''',
       [type.value],
     );
-    if (res.isEmpty) {
-      return '1';
+    var maxId = res.isEmpty
+        ? 0
+        : (int.tryParse(res.first[0].toString()) ?? 0);
+    if (type == ComicType.local) {
+      // Never reuse a local comic ID that still has a reading history entry
+      // (for example after deleting only local files while keeping history).
+      for (final key in HistoryManager().getAllTimes().keys) {
+        if (key.$2 == type.value) {
+          final historyId = int.tryParse(key.$1) ?? 0;
+          if (historyId > maxId) maxId = historyId;
+        }
+      }
     }
-    return (int.parse((res.first[0])) + 1).toString();
+    return (maxId + 1).toString();
   }
 
   void _upsertComicRow(LocalComic comic, [String? id]) {
