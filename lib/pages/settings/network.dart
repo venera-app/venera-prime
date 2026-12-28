@@ -131,6 +131,7 @@ class _NetworkSettingsState extends State<NetworkSettings> {
   @override
   Widget build(BuildContext context) {
     return SmoothCustomScrollView(
+      cacheExtent: SettingsSearchScope.cacheExtentOf(context),
       slivers: [
         SliverAppbar(title: Text("Network".tl)),
         _PopupWindowSetting(

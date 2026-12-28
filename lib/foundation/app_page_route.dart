@@ -125,7 +125,7 @@ mixin _AppRouteTransitionMixin<T> on PageRoute<T> {
     // Keep the explicit slide transition on Android as well. The predictive
     // builder on recent Flutter/Android versions can render forward pushes
     // without a visible transition, making navigation feel unresponsive.
-    return SlidePageTransitionBuilder().buildTransitions(
+    return const SlidePageTransitionBuilder().buildTransitions(
       this,
       context,
       animation,
@@ -476,6 +476,8 @@ class _BackSwipeRecognizer extends OneSequenceGestureRecognizer {
 }
 
 class SlidePageTransitionBuilder extends PageTransitionsBuilder {
+  const SlidePageTransitionBuilder();
+
   @override
   Widget buildTransitions<T>(
     PageRoute<T> route,
@@ -484,29 +486,139 @@ class SlidePageTransitionBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final Animation<double> primaryAnimation = App.isIOS
-        ? animation
-        : CurvedAnimation(parent: animation, curve: Curves.ease);
-    final Animation<double> secondaryCurve = App.isIOS
-        ? secondaryAnimation
-        : CurvedAnimation(parent: secondaryAnimation, curve: Curves.ease);
+    return _SlidePageTransition(
+      animation: animation,
+      secondaryAnimation: secondaryAnimation,
+      child: child,
+    );
+  }
+}
 
+class _SlidePageTransition extends StatefulWidget {
+  const _SlidePageTransition({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+
+  @override
+  State<_SlidePageTransition> createState() => _SlidePageTransitionState();
+}
+
+class _SlidePageTransitionState extends State<_SlidePageTransition> {
+  static final _primaryTween = Tween<Offset>(
+    begin: const Offset(1, 0),
+    end: Offset.zero,
+  );
+  static final _secondaryTween = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(-0.4, 0),
+  );
+
+  CurvedAnimation? _ownedPrimary;
+  CurvedAnimation? _ownedSecondary;
+  late Animation<Offset> _primaryPosition;
+  late Animation<Offset> _secondaryPosition;
+
+  void _configureAnimations() {
+    _ownedPrimary?.dispose();
+    _ownedSecondary?.dispose();
+    _ownedPrimary = null;
+    _ownedSecondary = null;
+
+    final Animation<double> primary;
+    final Animation<double> secondary;
+    if (App.isIOS) {
+      primary = widget.animation;
+      secondary = widget.secondaryAnimation;
+    } else {
+      _ownedPrimary = CurvedAnimation(
+        parent: widget.animation,
+        curve: Curves.ease,
+      );
+      _ownedSecondary = CurvedAnimation(
+        parent: widget.secondaryAnimation,
+        curve: Curves.ease,
+      );
+      primary = _ownedPrimary!;
+      secondary = _ownedSecondary!;
+    }
+    _primaryPosition = _primaryTween.animate(primary);
+    _secondaryPosition = _secondaryTween.animate(secondary);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _configureAnimations();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SlidePageTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation ||
+        oldWidget.secondaryAnimation != widget.secondaryAnimation) {
+      _configureAnimations();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ownedPrimary?.dispose();
+    _ownedSecondary?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return SlideTransition(
-      position: Tween<Offset>(
-        begin: const Offset(1, 0),
-        end: Offset.zero,
-      ).animate(primaryAnimation),
+      position: _primaryPosition,
       child: SlideTransition(
-        position: Tween<Offset>(
-          begin: Offset.zero,
-          end: const Offset(-0.4, 0),
-        ).animate(secondaryCurve),
-        child: PhysicalModel(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.zero,
-          clipBehavior: Clip.hardEdge,
-          elevation: 6,
-          child: Material(child: child),
+        position: _secondaryPosition,
+        child: Stack(
+          clipBehavior: Clip.none,
+          fit: StackFit.passthrough,
+          children: [
+            Material(clipBehavior: Clip.hardEdge, child: widget.child),
+            Positioned(
+              left: -12,
+              top: 0,
+              bottom: 0,
+              width: 12,
+              child: IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: widget.animation,
+                  builder: (context, _) {
+                    final status = widget.animation.status;
+                    final isTransitioning =
+                        status != AnimationStatus.completed &&
+                        status != AnimationStatus.dismissed;
+                    if (!isTransitioning) {
+                      return const SizedBox.shrink();
+                    }
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerRight,
+                          end: Alignment.centerLeft,
+                          colors: [
+                            Colors.black.withValues(
+                              alpha: 0.12 * widget.animation.value,
+                            ),
+                            Colors.transparent,
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

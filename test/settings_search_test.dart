@@ -2,8 +2,11 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/app_page_route.dart';
 import 'package:venera/foundation/appdata.dart';
+import 'package:venera/foundation/local.dart';
 import 'package:venera/pages/settings/settings_page.dart';
 
 import 'support/test_translations.dart';
@@ -297,6 +300,510 @@ void main() {
         expect(customTileSpans.length, greaterThanOrEqualTo(2));
 
         await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    Future<void> pumpSettingsWithLocalTemp(
+      WidgetTester tester,
+      Size size,
+    ) async {
+      final root = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('settings-search-'),
+      ))!;
+      App.dataPath = root.path;
+      App.cachePath = root.path;
+      LocalManager().path = root.path;
+      addTearDown(() => tester.runAsync(() => root.delete(recursive: true)));
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: App.rootNavigatorKey,
+          home: const SettingsPage(),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final width in [360.0, 1000.0]) {
+      testWidgets(
+        'jumps directly to off-screen setting below pinned appbar at width $width',
+        (tester) async {
+          await pumpSettingsWithLocalTemp(tester, Size(width, 600));
+
+          final searchField = find.byKey(const Key('settings-search-field'));
+          await tester.enterText(searchField, 'Language');
+          await tester.pumpAndSettle();
+
+          await tester.tap(
+            find.descendant(
+              of: find.byKey(const Key('settings-search-results')),
+              matching: find.byType(ListTile).first,
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byType(AppSettings), findsOneWidget);
+          if (width <= 720) {
+            final editable = tester.widget<EditableText>(
+              find.byType(EditableText, skipOffstage: false),
+            );
+            expect(editable.focusNode.hasFocus, isFalse);
+          }
+          final scrollable = find.descendant(
+            of: find.byType(AppSettings),
+            matching: find.byType(Scrollable),
+          );
+          final scrollPosition = tester
+              .state<ScrollableState>(scrollable)
+              .position;
+          expect(scrollPosition.pixels, greaterThan(0));
+
+          final appbarRect = tester.getRect(
+            find.descendant(
+              of: find.byType(AppSettings),
+              matching: find.byType(BlurEffect),
+            ),
+          );
+          final targetText = find.descendant(
+            of: find.byType(AppSettings),
+            matching: find.text('Language'),
+          );
+          expect(targetText, findsOneWidget);
+          final targetRect = tester.getRect(targetText);
+          expect(targetRect.top, greaterThanOrEqualTo(appbarRect.bottom));
+          expect(targetRect.bottom, lessThanOrEqualTo(600));
+
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+
+    testWidgets(
+      're-jumps within same category in two-pane mode and ignores typing without tap',
+      (tester) async {
+        await pumpSettingsWithLocalTemp(tester, const Size(1000, 600));
+
+        final searchField = find.byKey(const Key('settings-search-field'));
+
+        // 1) Open AppSettings near the bottom ("Language").
+        await tester.enterText(searchField, 'Language');
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.byType(ListTile).first,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final scrollable = find.descendant(
+          of: find.byType(AppSettings),
+          matching: find.byType(Scrollable),
+        );
+        final position = tester.state<ScrollableState>(scrollable).position;
+        final languageOffset = position.pixels;
+        expect(languageOffset, greaterThan(0));
+
+        // 2) Typing another query without tapping must NOT move the scroll position.
+        await tester.enterText(searchField, 'Cache Limit');
+        await tester.pumpAndSettle();
+        expect(position.pixels, closeTo(languageOffset, 0.5));
+
+        // 3) Tapping a different result in the same AppSettings jumps directly to it.
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.byType(ListTile).first,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final cacheLimitOffset = position.pixels;
+        expect(cacheLimitOffset, lessThan(languageOffset));
+
+        // 4) Tapping the top item ("Floating task button") jumps back to top (0.0).
+        await tester.enterText(searchField, 'Floating task button');
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.byType(ListTile).first,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(position.pixels, closeTo(0.0, 0.5));
+
+        // 5) Manual scroll + typing does not snap back.
+        position.jumpTo(200);
+        await tester.pump();
+        await tester.enterText(searchField, 'Floating task button');
+        await tester.pumpAndSettle();
+        expect(position.pixels, closeTo(200.0, 0.5));
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'expires unconsumed target for hidden setting and jumps on alias match in NetworkSettings',
+      (tester) async {
+        final prevMargin = appdata.settings['readerPageMarginEnabled'];
+        final prevLang = appdata.settings['language'];
+        appdata.settings['readerPageMarginEnabled'] = false;
+        appdata.settings['language'] = 'en-US';
+        addTearDown(() {
+          appdata.settings['readerPageMarginEnabled'] = prevMargin;
+          appdata.settings['language'] = prevLang;
+        });
+
+        await pumpSettingsWithLocalTemp(tester, const Size(1000, 500));
+        final searchField = find.byKey(const Key('settings-search-field'));
+
+        // 1) Hidden conditional setting ("Page margin size") expires after initial frames.
+        await tester.enterText(searchField, 'Page margin size');
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.byType(ListTile).first,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ReaderSettings), findsOneWidget);
+        final readerScrollable = find.descendant(
+          of: find.byType(ReaderSettings),
+          matching: find.byType(Scrollable),
+        );
+        final readerPos = tester
+            .state<ScrollableState>(readerScrollable)
+            .position;
+        expect(readerPos.pixels, closeTo(0.0, 0.5));
+
+        // Enabling "Page margin" afterward must NOT trigger a delayed jump.
+        final marginSwitch = find.descendant(
+          of: find.ancestor(
+            of: find.text('Page margin'),
+            matching: find.byType(ListTile),
+          ),
+          matching: find.byType(Switch),
+        );
+        await tester.tap(marginSwitch);
+        await tester.pumpAndSettle();
+        expect(readerPos.pixels, closeTo(0.0, 0.5));
+
+        // 2) Alias match in NetworkSettings ("并发数" -> "Max Concurrent Comics") still jumps.
+        await tester.enterText(searchField, '并发数');
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.byType(ListTile).first,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(NetworkSettings), findsOneWidget);
+        final netScrollable = find.descendant(
+          of: find.byType(NetworkSettings),
+          matching: find.byType(Scrollable),
+        );
+        expect(
+          tester.state<ScrollableState>(netScrollable).position.pixels,
+          greaterThan(0),
+        );
+
+        // Unmount before draining delayed DataSync/saveData timers so WindowFrame lookup skips cleanly.
+        await tester.pumpWidget(const SizedBox());
+        for (var i = 0; i < 12; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 25));
+        }
+        await tester.pump(const Duration(seconds: 2));
+      },
+    );
+
+    testWidgets(
+      'highlights localized setting titles in orange when matched via English query in both list and detail page',
+      (tester) async {
+        final prevLang = appdata.settings['language'];
+        appdata.settings['language'] = 'zh-CN';
+        addTearDown(() => appdata.settings['language'] = prevLang);
+
+        await pumpSettingsWithLocalTemp(tester, const Size(1000, 600));
+        final searchField = find.byKey(const Key('settings-search-field'));
+        await tester.enterText(searchField, 'language');
+        await tester.pumpAndSettle();
+
+        bool isOrangeHighlight(Text widget) {
+          final color = widget.style?.color;
+          return color == Colors.orange.shade800 ||
+              color == Colors.orange.shade400;
+        }
+
+        final listOrangeTitles = tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byKey(const Key('settings-search-results')),
+                matching: find.byType(Text),
+              ),
+            )
+            .where(isOrangeHighlight)
+            .map((t) => t.data)
+            .toList();
+        expect(listOrangeTitles, contains('语言'));
+        expect(listOrangeTitles, contains('自动语言筛选'));
+
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.text('语言'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AppSettings), findsOneWidget);
+        final detailOrangeTitles = tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byType(AppSettings),
+                matching: find.byType(Text),
+              ),
+            )
+            .where(isOrangeHighlight)
+            .map((t) => t.data)
+            .toList();
+        expect(detailOrangeTitles, contains('语言'));
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'highlights single-pane pushed detail page for English query and matches cross-field English subtitle',
+      (tester) async {
+        final prevLang = appdata.settings['language'];
+        appdata.settings['language'] = 'zh-CN';
+        addTearDown(() => appdata.settings['language'] = prevLang);
+
+        final crossResults = searchSettingsEntries('webdav migrate');
+        expect(
+          crossResults.any(
+            (r) =>
+                r.entry.titleKey == 'WebDAV config QR code' &&
+                r.matchedAlias != null,
+          ),
+          isTrue,
+        );
+
+        await pumpSettingsWithLocalTemp(tester, const Size(360, 600));
+        final searchField = find.byKey(const Key('settings-search-field'));
+        await tester.enterText(searchField, 'language');
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('settings-search-results')),
+            matching: find.text('语言'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AppSettings), findsOneWidget);
+        final orangeInDetail = tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byType(AppSettings),
+                matching: find.byType(Text),
+              ),
+            )
+            .where((t) {
+              final c = t.style?.color;
+              return c == Colors.orange.shade800 || c == Colors.orange.shade400;
+            })
+            .map((t) => t.data)
+            .toList();
+        expect(orangeInDetail, contains('语言'));
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'viewInsets updates do not trigger SettingsPage or SliverAppbar rebuilds',
+      (tester) async {
+        final insets = ValueNotifier<EdgeInsets>(EdgeInsets.zero);
+        addTearDown(insets.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: App.rootNavigatorKey,
+            home: ValueListenableBuilder<EdgeInsets>(
+              valueListenable: insets,
+              builder: (context, viewInsets, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(viewInsets: viewInsets),
+                child: child!,
+              ),
+              child: const SettingsPage(initialPage: 2),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final rebuiltTypes = <Type>[];
+        final prevCallback = debugOnRebuildDirtyWidget;
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          rebuiltTypes.add(element.widget.runtimeType);
+          prevCallback?.call(element, builtOnce);
+        };
+        addTearDown(() => debugOnRebuildDirtyWidget = prevCallback);
+
+        insets.value = const EdgeInsets.only(bottom: 300);
+        await tester.pump();
+
+        expect(rebuiltTypes, isNot(contains(SettingsPage)));
+        expect(rebuiltTypes, isNot(contains(SliverAppbar)));
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  });
+
+  group('BlurEffect, SliverAppbar, and AppPageRoute optimizations', () {
+    testWidgets(
+      'BlurEffect skips BackdropFilter at blur 0 and preserves child State across toggle',
+      (tester) async {
+        final blur = ValueNotifier<double>(0);
+        addTearDown(blur.dispose);
+        final childKey = GlobalKey();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ValueListenableBuilder<double>(
+                valueListenable: blur,
+                builder: (context, value, _) => BlurEffect(
+                  blur: value,
+                  child: SizedBox(key: childKey, width: 100, height: 48),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byType(BackdropFilter), findsNothing);
+        final initialElement = childKey.currentContext;
+        expect(initialElement, isNotNull);
+
+        blur.value = 15;
+        await tester.pump();
+        expect(find.byType(BackdropFilter), findsOneWidget);
+        expect(childKey.currentContext, same(initialElement));
+
+        blur.value = 0;
+        await tester.pump();
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(childKey.currentContext, same(initialElement));
+      },
+    );
+
+    testWidgets(
+      'SliverAppbar enables BackdropFilter only when content overlaps',
+      (tester) async {
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CustomScrollView(
+                controller: controller,
+                slivers: [
+                  const SliverAppbar(title: Text('Header')),
+                  SliverList.builder(
+                    itemCount: 30,
+                    itemBuilder: (_, i) => ListTile(title: Text('Item $i')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        controller.jumpTo(120);
+        await tester.pump();
+        expect(find.byType(BackdropFilter), findsOneWidget);
+
+        controller.jumpTo(0);
+        await tester.pump();
+        expect(find.byType(BackdropFilter), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'AppPageRoute clips child bounds, shows gradient shadow only mid-transition, and disposes cleanly',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    AppPageRoute(
+                      builder: (_) => Scaffold(
+                        appBar: AppBar(title: const Text('Next')),
+                        body: const Text('Next body'),
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).gradient is LinearGradient,
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Material && w.clipBehavior == Clip.hardEdge,
+          ),
+          findsWidgets,
+        );
+
+        await tester.pumpAndSettle();
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).gradient is LinearGradient,
+          ),
+          findsNothing,
+        );
+
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(find.text('Open'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });

@@ -16,15 +16,28 @@ class BlurEffect extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasRadius =
+        borderRadius != null && borderRadius != BorderRadius.zero;
     return ClipRRect(
       borderRadius: borderRadius ?? BorderRadius.zero,
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(
-          sigmaX: blur,
-          sigmaY: blur,
-          tileMode: TileMode.mirror,
-        ),
-        child: child,
+      clipBehavior: hasRadius ? Clip.antiAlias : Clip.hardEdge,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          blur > 0
+              ? Positioned.fill(
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(
+                      sigmaX: blur,
+                      sigmaY: blur,
+                      tileMode: TileMode.mirror,
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                )
+              : const SizedBox.shrink(),
+          child,
+        ],
       ),
     );
   }

@@ -1,24 +1,93 @@
 part of 'settings_page.dart';
 
+const double _kSettingsSearchCacheExtent = 10000;
+const double _kSettingsJumpTopGap = 24;
+
+class SettingsSearchTarget {
+  SettingsSearchTarget({
+    required this.categoryIndex,
+    required this.titleKey,
+    required this.token,
+  });
+
+  final int categoryIndex;
+  final String titleKey;
+  final int token;
+  bool _handled = false;
+
+  bool get isHandled => _handled;
+
+  bool claim() {
+    if (_handled) return false;
+    _handled = true;
+    return true;
+  }
+
+  void expire() {
+    _handled = true;
+  }
+}
+
+class _SettingsCategoryScope extends InheritedWidget {
+  const _SettingsCategoryScope({
+    required this.categoryIndex,
+    required super.child,
+  });
+
+  final int categoryIndex;
+
+  static int? maybeOf(BuildContext context) {
+    return context
+        .getInheritedWidgetOfExactType<_SettingsCategoryScope>()
+        ?.categoryIndex;
+  }
+
+  @override
+  bool updateShouldNotify(_SettingsCategoryScope oldWidget) =>
+      categoryIndex != oldWidget.categoryIndex;
+}
+
 class SettingsSearchScope extends InheritedWidget {
   const SettingsSearchScope({
     super.key,
     required this.query,
+    this.target,
+    this.aliasMatchedTitles = const {},
     required super.child,
   });
 
   final String query;
+  final SettingsSearchTarget? target;
+  final Map<int, Set<String>> aliasMatchedTitles;
+
+  static SettingsSearchScope? maybeOf(BuildContext context) {
+    return context.dependOnInheritedWidgetOfExactType<SettingsSearchScope>();
+  }
 
   static String queryOf(BuildContext context) {
-    return context
-            .dependOnInheritedWidgetOfExactType<SettingsSearchScope>()
-            ?.query ??
-        '';
+    return maybeOf(context)?.query ?? '';
+  }
+
+  static double? cacheExtentOf(BuildContext context) {
+    final target = maybeOf(context)?.target;
+    return (target != null && !target.isHandled)
+        ? _kSettingsSearchCacheExtent
+        : null;
+  }
+
+  static bool isAliasMatchedTitle(BuildContext context, String text) {
+    final scope = maybeOf(context);
+    if (scope == null || scope.aliasMatchedTitles.isEmpty) return false;
+    final categoryIndex = _SettingsCategoryScope.maybeOf(context);
+    if (categoryIndex == null) return false;
+    return scope.aliasMatchedTitles[categoryIndex]?.contains(text) ?? false;
   }
 
   @override
   bool updateShouldNotify(SettingsSearchScope oldWidget) =>
-      query != oldWidget.query;
+      query != oldWidget.query ||
+      target?.token != oldWidget.target?.token ||
+      !identical(aliasMatchedTitles, oldWidget.aliasMatchedTitles);
 }
 
 class FuzzyMatchResult {
@@ -69,6 +138,9 @@ class SettingsSearchResult {
   final Set<int> categoryMatches;
   final String? matchedAlias;
   final Set<int> aliasMatches;
+
+  bool get isAliasOnlyMatch =>
+      titleMatches.isEmpty && subtitleMatches.isEmpty && matchedAlias != null;
 }
 
 List<String> _splitTokens(String normalizedQuery) {
@@ -228,12 +300,13 @@ Set<int> _collectHighlightIndices(String text, String query) {
   return _matchTokensInText(text.toLowerCase(), tokens);
 }
 
-class HighlightedText extends StatelessWidget {
+class HighlightedText extends StatefulWidget {
   const HighlightedText({
     super.key,
     required this.text,
     this.query,
     this.matchedIndices,
+    this.highlightAll = false,
     this.style,
     this.maxLines,
     this.overflow,
@@ -243,24 +316,113 @@ class HighlightedText extends StatelessWidget {
   final String text;
   final String? query;
   final Set<int>? matchedIndices;
+  final bool highlightAll;
   final TextStyle? style;
   final int? maxLines;
   final TextOverflow? overflow;
   final bool? softWrap;
 
   @override
-  Widget build(BuildContext context) {
-    final effectiveQuery = query ?? SettingsSearchScope.queryOf(context);
-    final indices = matchedIndices ??
-        _collectHighlightIndices(text, effectiveQuery);
+  State<HighlightedText> createState() => _HighlightedTextState();
+}
 
-    if (indices.isEmpty) {
+class _HighlightedTextState extends State<HighlightedText> {
+  int? _scheduledTargetToken;
+
+  void _scheduleJumpIfNeeded(SettingsSearchScope? scope) {
+    final target = scope?.target;
+    if (target == null || target.isHandled) return;
+    final categoryIndex = _SettingsCategoryScope.maybeOf(context);
+    if (categoryIndex != null && categoryIndex != target.categoryIndex) {
+      return;
+    }
+    if (widget.text != target.titleKey.tl) return;
+    if (_scheduledTargetToken == target.token) return;
+    _scheduledTargetToken = target.token;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final currentScope = context
+          .getInheritedWidgetOfExactType<SettingsSearchScope>();
+      final currentTarget = currentScope?.target;
+      if (currentTarget == null ||
+          currentTarget.token != target.token ||
+          currentTarget.isHandled) {
+        return;
+      }
+      final scrollable = Scrollable.maybeOf(context);
+      final renderObject = context.findRenderObject();
+      if (scrollable == null ||
+          renderObject == null ||
+          !renderObject.attached ||
+          !scrollable.position.hasContentDimensions) {
+        _scheduledTargetToken = null;
+        return;
+      }
+      final viewport = RenderAbstractViewport.maybeOf(renderObject);
+      if (viewport == null) {
+        _scheduledTargetToken = null;
+        return;
+      }
+      final revealed = viewport.getOffsetToReveal(renderObject, 0.0);
+      if (!revealed.offset.isFinite) {
+        _scheduledTargetToken = null;
+        return;
+      }
+      if (!currentTarget.claim()) return;
+
+      final topInset =
+          MediaQuery.paddingOf(context).top +
+          SliverAppbar.defaultToolbarHeight +
+          _kSettingsJumpTopGap;
+      final position = scrollable.position;
+      final desired = (revealed.offset - topInset).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if ((position.pixels - desired).abs() > 0.5) {
+        position.jumpTo(desired);
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.query != null) return;
+    _scheduleJumpIfNeeded(SettingsSearchScope.maybeOf(context));
+  }
+
+  @override
+  void didUpdateWidget(covariant HighlightedText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text) {
+      _scheduleJumpIfNeeded(
+        context.getInheritedWidgetOfExactType<SettingsSearchScope>(),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveQuery = widget.query ?? SettingsSearchScope.queryOf(context);
+    final indices =
+        widget.matchedIndices ??
+        _collectHighlightIndices(widget.text, effectiveQuery);
+    final highlightWhole =
+        widget.highlightAll ||
+        (indices.isEmpty &&
+            widget.matchedIndices == null &&
+            widget.query == null &&
+            SettingsSearchScope.isAliasMatchedTitle(context, widget.text));
+
+    if (indices.isEmpty && !highlightWhole) {
       return Text(
-        text,
-        style: style,
-        maxLines: maxLines,
-        overflow: overflow,
-        softWrap: softWrap,
+        widget.text,
+        style: widget.style,
+        maxLines: widget.maxLines,
+        overflow: widget.overflow,
+        softWrap: widget.softWrap,
       );
     }
 
@@ -268,21 +430,31 @@ class HighlightedText extends StatelessWidget {
     final highlightColor = isDark
         ? Colors.orange.shade400
         : Colors.orange.shade800;
-    final highlightStyle = (style ?? const TextStyle()).copyWith(
+    final highlightStyle = (widget.style ?? const TextStyle()).copyWith(
       color: highlightColor,
       fontWeight: FontWeight.w700,
       backgroundColor: Colors.orange.withValues(alpha: 0.18),
     );
 
+    if (highlightWhole) {
+      return Text(
+        widget.text,
+        style: highlightStyle,
+        maxLines: widget.maxLines,
+        overflow: widget.overflow,
+        softWrap: widget.softWrap,
+      );
+    }
+
     final spans = <InlineSpan>[];
     var runStart = 0;
     var runHighlighted = indices.contains(0);
-    for (var i = 1; i < text.length; i++) {
+    for (var i = 1; i < widget.text.length; i++) {
       final isHighlighted = indices.contains(i);
       if (isHighlighted != runHighlighted) {
         spans.add(
           TextSpan(
-            text: text.substring(runStart, i),
+            text: widget.text.substring(runStart, i),
             style: runHighlighted ? highlightStyle : null,
           ),
         );
@@ -292,16 +464,16 @@ class HighlightedText extends StatelessWidget {
     }
     spans.add(
       TextSpan(
-        text: text.substring(runStart),
+        text: widget.text.substring(runStart),
         style: runHighlighted ? highlightStyle : null,
       ),
     );
 
     return Text.rich(
-      TextSpan(style: style, children: spans),
-      maxLines: maxLines,
-      overflow: overflow ?? TextOverflow.clip,
-      softWrap: softWrap,
+      TextSpan(style: widget.style, children: spans),
+      maxLines: widget.maxLines,
+      overflow: widget.overflow ?? TextOverflow.clip,
+      softWrap: widget.softWrap,
     );
   }
 }
@@ -1133,7 +1305,11 @@ SettingsSearchResult? matchSettingsEntry(
       if (allTokensMatched) {
         bestScore = crossScore;
         if (titleIndices.isEmpty && subtitleIndices.isEmpty) {
-          for (final candidate in [entry.titleKey, ...entry.keywords]) {
+          for (final candidate in [
+            entry.titleKey,
+            if (entry.subtitleKey != null) entry.subtitleKey!,
+            ...entry.keywords,
+          ]) {
             final indices = _matchTokensInText(candidate.toLowerCase(), tokens);
             if (indices.isNotEmpty) {
               bestAliasText = candidate;
@@ -1180,4 +1356,21 @@ List<SettingsSearchResult> searchSettingsEntries(
     return a.entry.categoryIndex.compareTo(b.entry.categoryIndex);
   });
   return results;
+}
+
+/// Maps each category index to localized titles that matched via English key
+/// or keyword alias (without direct character matches in the localized title).
+Map<int, Set<String>> collectAliasMatchedTitles(
+  List<SettingsSearchResult> results,
+) {
+  final map = <int, Set<String>>{};
+  for (final result in results) {
+    if (!result.isAliasOnlyMatch) {
+      continue;
+    }
+    map
+        .putIfAbsent(result.entry.categoryIndex, () => <String>{})
+        .add(result.entry.titleKey.tl);
+  }
+  return map;
 }

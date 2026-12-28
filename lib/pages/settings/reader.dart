@@ -178,6 +178,7 @@ class _ReaderSettingsState extends State<ReaderSettings> {
         horizontalGallery && readerSetting('readerTwoPageSpread') == true;
 
     return SmoothCustomScrollView(
+      cacheExtent: SettingsSearchScope.cacheExtentOf(context),
       slivers: [
         SliverAppbar(title: Text("Reading".tl)),
         if (comicId != null && sourceKey != null)
@@ -839,7 +840,7 @@ class _ReaderPageMarginSettingState extends State<ReaderPageMarginSetting> {
       );
     }
     return ListTile(
-      title: Text('Page margin size'.tl),
+      title: HighlightedText(text: 'Page margin size'.tl),
       trailing: percentage,
       subtitle: slider,
     );

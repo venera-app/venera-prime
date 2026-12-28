@@ -325,6 +325,7 @@ class _AppSettingsState extends State<AppSettings> {
   @override
   Widget build(BuildContext context) {
     return SmoothCustomScrollView(
+      cacheExtent: SettingsSearchScope.cacheExtentOf(context),
       slivers: [
         SliverAppbar(title: Text("App".tl)),
         _SettingPartTitle(title: "Background tasks".tl, icon: Icons.task_alt),

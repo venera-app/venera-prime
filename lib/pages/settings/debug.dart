@@ -462,6 +462,7 @@ class DebugPageState extends State<DebugPage> {
     final metrics = DownloadDebugStats.entries;
 
     return SmoothCustomScrollView(
+      cacheExtent: SettingsSearchScope.cacheExtentOf(context),
       slivers: [
         SliverAppbar(title: Text("Debug".tl)),
         _SwitchSetting(

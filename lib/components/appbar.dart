@@ -124,6 +124,8 @@ class _AppbarState extends State<Appbar> {
 enum AppbarStyle { blur, shadow }
 
 class SliverAppbar extends StatelessWidget {
+  static const double defaultToolbarHeight = _kAppBarHeight;
+
   const SliverAppbar({
     super.key,
     required this.title,
@@ -153,7 +155,7 @@ class SliverAppbar extends StatelessWidget {
         leading: leading,
         title: title,
         actions: actions,
-        topPadding: MediaQuery.of(context).padding.top,
+        topPadding: MediaQuery.paddingOf(context).top,
         radius: radius,
         toolbarHeight: toolbarHeight,
         style: style,
@@ -222,11 +224,14 @@ class _MySliverAppBarDelegate extends SliverPersistentHeaderDelegate {
     ).paddingTop(topPadding);
 
     if (style == AppbarStyle.blur) {
+      final needsBlur = overlapsContent || shrinkOffset > 0;
       return SizedBox.expand(
         child: BlurEffect(
-          blur: 15,
+          blur: needsBlur ? 15 : 0,
           child: Material(
-            color: context.colorScheme.surface.toOpacity(0.86),
+            color: needsBlur
+                ? context.colorScheme.surface.toOpacity(0.86)
+                : context.colorScheme.surface,
             elevation: 0,
             borderRadius: BorderRadius.circular(radius),
             child: body,
@@ -728,7 +733,7 @@ class _SliverSearchBarState extends State<SliverSearchBar>
       delegate: _SliverSearchBarDelegate(
         editingController: _editingController,
         controller: _controller,
-        topPadding: widget.embedded ? 0 : MediaQuery.of(context).padding.top,
+        topPadding: widget.embedded ? 0 : MediaQuery.paddingOf(context).top,
         embedded: widget.embedded,
         onChanged: widget.onChanged,
         action: widget.action,
@@ -894,7 +899,7 @@ class _SearchBarState extends State<AppSearchBar> with _SearchBarMixin {
 
   @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.of(context).padding.top;
+    final topPadding = MediaQuery.paddingOf(context).top;
     return Container(
       height: _kAppBarHeight + topPadding,
       width: double.infinity,
