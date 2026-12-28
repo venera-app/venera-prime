@@ -16,7 +16,6 @@ import 'package:venera/utils/translations.dart';
 import 'cbz.dart';
 import 'io.dart';
 import 'natural_sort.dart';
-import 'chapter_title_sort.dart';
 
 class _ImportDialogSession {
   _ImportDialogSession({bool withProgress = false}) {
@@ -531,10 +530,8 @@ class ImportComic {
           fileList.first;
     }
 
-    chapters.sort((a, b) {
-      final result = compareChapterTitles(a, b);
-      return result == 0 ? naturalCompare(a, b) : result;
-    });
+    final chapterNames = await LocalManager.readChapterNames(directory);
+    LocalManager.sortChapterNamesBy(chapters, (name) => name, chapterNames);
     if (hasChapters && coverPath == '') {
       // Reuse the first image already captured during chapter validation.
       coverPath = chapterFirstImages[chapters.first] ?? '';
@@ -551,7 +548,10 @@ class ImportComic {
       tags: tags ?? [],
       directory: directoryPath,
       chapters: hasChapters
-          ? ComicChapters(Map.fromIterables(chapters, chapters))
+          ? ComicChapters({
+              for (final dirName in chapters)
+                dirName: chapterNames[dirName] ?? dirName,
+            })
           : null,
       cover: coverPath,
       comicType: ComicType.local,

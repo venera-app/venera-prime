@@ -129,6 +129,9 @@ Future<void> restoreDownloadBackup(
         createdAt: DateTime.fromMillisecondsSinceEpoch(entry['created'] as int),
       );
       await manager.add(comic);
+      if (comic.chapters != null && comic.downloadedChapters.isNotEmpty) {
+        await LocalManager.writeChapterNames(comic);
+      }
       inserted.add(comic);
     }
     await commitSettings();

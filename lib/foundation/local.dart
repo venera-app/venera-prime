@@ -340,6 +340,7 @@ class LocalManager with ChangeNotifier {
               if (lower == '.venera_download.json' ||
                   lower == 'metadata.json' ||
                   lower == 'comicinfo.xml' ||
+                  lower == chapterMapFileName ||
                   lower.startsWith('cover.')) {
                 return true;
               }
@@ -1348,10 +1349,8 @@ class LocalManager with ChangeNotifier {
         }
         await yieldFrameIfNeeded();
       }
-      chapterDirs.sort((a, b) {
-        final result = compareChapterTitles(a.name, b.name);
-        return result == 0 ? naturalCompare(a.name, b.name) : result;
-      });
+      final chapterNames = await readChapterNames(entity);
+      sortChapterNamesBy(chapterDirs, (dir) => dir.name, chapterNames);
 
       final metadata = await _readLocalMetadataFiles(
         scanned.metadataJsonFile,
@@ -1369,7 +1368,11 @@ class LocalManager with ChangeNotifier {
       final existing = known[canonical];
       if (existing != null) {
         updated++;
-        final refreshedChapters = _chaptersFromDisk(existing, chapterDirs);
+        final refreshedChapters = _chaptersFromDisk(
+          existing,
+          chapterDirs,
+          chapterNames,
+        );
         var title = metadata?.title ?? existing.title;
         if (title != existing.title) {
           final duplicateId = knownByTitleOrDir[title];
@@ -1405,7 +1408,8 @@ class LocalManager with ChangeNotifier {
         final chapters = chapterDirs.isEmpty
             ? null
             : ComicChapters({
-                for (final chapter in chapterDirs) chapter.name: chapter.name,
+                for (final chapter in chapterDirs)
+                  chapter.name: chapterNames[chapter.name] ?? chapter.name,
               });
         final id = (nextLocalId++).toString();
         final title = metadata?.title ?? entity.name;
@@ -1584,8 +1588,9 @@ class LocalManager with ChangeNotifier {
 
   ComicChapters? _chaptersFromDisk(
     LocalComic existing,
-    List<Directory> chapterDirs,
-  ) {
+    List<Directory> chapterDirs, [
+    Map<String, String> chapterNames = const {},
+  ]) {
     if (chapterDirs.isEmpty) return existing.chapters;
     final diskNames = chapterDirs.map((directory) => directory.name).toSet();
     final chapters = <String, String>{};
@@ -1595,6 +1600,44 @@ class LocalManager with ChangeNotifier {
       // Keep the source metadata and add any chapter directories introduced
       // by an older export or a manual filesystem change.
       chapters.addAll(existingChapters);
+      for (final directory in chapterDirs) {
+        if (!chapters.keys.any(
+          (id) => getChapterDirectoryName(id) == directory.name,
+        )) {
+          chapters[directory.name] =
+              chapterNames[directory.name] ?? directory.name;
+        }
+      }
+    } else if (chapterNames.isNotEmpty) {
+      // Rebuild in the sorted chapterDirs order so chapter labels and
+      // downloadedChapters stay aligned after applying a chapter name map.
+      // Match exact keys first so a sanitized id (e.g. a/1) cannot shadow a_1.
+      final existingByDir = <String, MapEntry<String, String>>{};
+      for (final entry in existingChapters.entries) {
+        existingByDir.putIfAbsent(entry.key, () => entry);
+      }
+      for (final entry in existingChapters.entries) {
+        existingByDir.putIfAbsent(
+          getChapterDirectoryName(entry.key),
+          () => entry,
+        );
+      }
+      for (final directory in chapterDirs) {
+        final existingEntry = existingByDir[directory.name];
+        if (existingEntry != null) {
+          final mapped =
+              chapterNames[existingEntry.key] ?? chapterNames[directory.name];
+          final isRawTitle =
+              existingEntry.value == existingEntry.key ||
+              existingEntry.value == directory.name;
+          chapters[existingEntry.key] = (isRawTitle && mapped != null)
+              ? mapped
+              : existingEntry.value;
+        } else {
+          chapters[directory.name] =
+              chapterNames[directory.name] ?? directory.name;
+        }
+      }
     } else {
       for (final entry in existingChapters.entries) {
         final directoryName = getChapterDirectoryName(entry.key);
@@ -1603,12 +1646,12 @@ class LocalManager with ChangeNotifier {
           chapters[entry.key] = entry.value;
         }
       }
-    }
-    for (final directory in chapterDirs) {
-      if (!chapters.keys.any(
-        (id) => getChapterDirectoryName(id) == directory.name,
-      )) {
-        chapters[directory.name] = directory.name;
+      for (final directory in chapterDirs) {
+        if (!chapters.keys.any(
+          (id) => getChapterDirectoryName(id) == directory.name,
+        )) {
+          chapters[directory.name] = directory.name;
+        }
       }
     }
     return chapters.isEmpty ? null : ComicChapters(chapters);
@@ -1895,7 +1938,16 @@ class LocalManager with ChangeNotifier {
 
   Future<void> completeTask(DownloadTask task) async {
     // Keep failed finalization in the queue so Continue can retry it safely.
-    await add(task.toLocalComic());
+    final localComic = task.toLocalComic();
+    await add(localComic);
+    final stored = find(localComic.id, localComic.comicType) ?? localComic;
+    if (stored.chapters != null && stored.downloadedChapters.isNotEmpty) {
+      await _writeChapterNamesSerialized(
+        stored.id,
+        stored.comicType,
+        stored.baseDir,
+      );
+    }
     final position = downloadingTasks.indexOf(task);
     downloadingTasks.remove(task);
     try {
@@ -2109,6 +2161,9 @@ class LocalManager with ChangeNotifier {
         shouldRemovedDirs.isNotEmpty &&
         shouldRemovedDirs.every((dir) => _isManagedPath(dir.path))) {
       _deleteDirectories(shouldRemovedDirs);
+    }
+    if (c.managedByApp && c.chapters != null) {
+      unawaited(_writeChapterNamesSerialized(c.id, c.comicType, c.baseDir));
     }
     notifyListeners();
   }
@@ -2332,6 +2387,172 @@ class LocalManager with ChangeNotifier {
   }
 
   bool isManagedPath(String candidate) => _isManagedPath(candidate);
+
+  static const chapterMapFileName = 'venera_chapters.json';
+
+  static const _maxChapterMapBytes = 2 * 1024 * 1024;
+
+  final Map<String, Future<void>> _chapterMapWriteTails = {};
+
+  Future<void> _writeChapterNamesSerialized(
+    String id,
+    ComicType comicType,
+    String baseDir,
+  ) {
+    final key = baseDir.startsWith('android://')
+        ? baseDir
+        : path_utils.canonicalize(baseDir);
+    final previous = _chapterMapWriteTails[key] ?? Future<void>.value();
+    final next = previous
+        .catchError((Object _) {})
+        .then((_) async {
+          final current = find(id, comicType);
+          if (current == null ||
+              current.chapters == null ||
+              current.downloadedChapters.isEmpty) {
+            await deleteChapterNames(baseDir);
+            return;
+          }
+          await writeChapterNames(current);
+        });
+    _chapterMapWriteTails[key] = next;
+    return next.whenComplete(() {
+      if (identical(_chapterMapWriteTails[key], next)) {
+        _chapterMapWriteTails.remove(key);
+      }
+    });
+  }
+
+  static Future<void> deleteChapterNames(String baseDir) async {
+    try {
+      final dir = await openDirectoryAsync(baseDir);
+      if (!await dir.exists()) return;
+      final file = await openFileAsyncOrNull(
+        FilePath.join(baseDir, chapterMapFileName),
+      );
+      await file?.deleteIgnoreError();
+    } on FileSystemException {
+      // Directory may have been removed concurrently.
+    } catch (e, s) {
+      Log.warning('LocalManager', 'Failed to delete $chapterMapFileName: $e\n$s');
+    }
+  }
+
+  static Map<String, String> buildChapterNameMap(LocalComic comic) {
+    final chapters = comic.chapters;
+    if (chapters == null || comic.downloadedChapters.isEmpty) {
+      return const {};
+    }
+    final downloadedSet = comic.downloadedChapters.toSet();
+    final map = <String, String>{};
+    for (final entry in chapters.allChapters.entries) {
+      if (!downloadedSet.contains(entry.key)) continue;
+      final title = entry.value.trim();
+      if (title.isEmpty) continue;
+      final dirName = getChapterDirectoryName(entry.key);
+      if (dirName.isEmpty || dirName == '.' || dirName == '..') continue;
+      if (map.containsKey(dirName)) {
+        if (map[dirName] != title) {
+          Log.warning(
+            'LocalManager',
+            'Chapter directory collision for "$dirName": keeping "${map[dirName]}", skipping "$title" (${entry.key}).',
+          );
+        }
+        continue;
+      }
+      map[dirName] = title;
+    }
+    return map;
+  }
+
+  static Future<void> writeChapterNames(LocalComic comic) async {
+    final chapterNames = buildChapterNameMap(comic);
+    if (chapterNames.isEmpty) {
+      await deleteChapterNames(comic.baseDir);
+      return;
+    }
+    try {
+      final dir = await openDirectoryAsync(comic.baseDir);
+      if (!await dir.exists()) return;
+      final content = jsonEncode({'chapters': chapterNames});
+      final targetPath = FilePath.join(comic.baseDir, chapterMapFileName);
+      if (comic.baseDir.startsWith('android://')) {
+        final file = await openFileAsync(targetPath);
+        await file.writeAsBytes(utf8.encode(content));
+      } else {
+        await atomicWriteString(File(targetPath), content);
+      }
+    } on FileSystemException {
+      // Ignore if the comic directory was removed concurrently.
+    } catch (e, s) {
+      Log.error('LocalManager', 'Failed to write $chapterMapFileName: $e', s);
+    }
+  }
+
+  static Future<Map<String, String>> readChapterNames(
+    Directory comicDir,
+  ) async {
+    try {
+      final file = await openFileAsyncOrNull(
+        FilePath.join(comicDir.path, chapterMapFileName),
+      );
+      if (file == null || !await file.exists()) {
+        return const {};
+      }
+      if (await file.length() > _maxChapterMapBytes) {
+        Log.warning(
+          'LocalManager',
+          'Skipping oversized $chapterMapFileName in ${comicDir.path}',
+        );
+        return const {};
+      }
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return const {};
+      final raw = decoded['chapters'];
+      if (raw is! Map) return const {};
+      final result = <String, String>{};
+      for (final entry in raw.entries) {
+        final key = entry.key;
+        final value = entry.value;
+        if (key is! String || value is! String) continue;
+        final trimmedKey = key.trim();
+        final trimmedValue = value.trim();
+        if (trimmedKey.isEmpty || trimmedValue.isEmpty) continue;
+        result[trimmedKey] = trimmedValue;
+      }
+      return result;
+    } catch (e) {
+      Log.warning('LocalManager', 'Failed to read $chapterMapFileName: $e');
+      return const {};
+    }
+  }
+
+  static void sortChapterNamesBy<T>(
+    List<T> items,
+    String Function(T item) nameOf,
+    Map<String, String> chapterNames,
+  ) {
+    final chapterOrder = <String, int>{};
+    var i = 0;
+    for (final key in chapterNames.keys) {
+      chapterOrder[key] = i++;
+    }
+    items.sort((aItem, bItem) {
+      final left = nameOf(aItem);
+      final right = nameOf(bItem);
+      if (chapterNames.isNotEmpty) {
+        final leftIndex = chapterOrder[left];
+        final rightIndex = chapterOrder[right];
+        if (leftIndex != null && rightIndex != null) {
+          return leftIndex.compareTo(rightIndex);
+        }
+        if (leftIndex != null) return -1;
+        if (rightIndex != null) return 1;
+      }
+      final result = compareChapterTitles(left, right);
+      return result == 0 ? naturalCompare(left, right) : result;
+    });
+  }
 
   static String getChapterDirectoryName(String name) {
     var builder = StringBuffer();
