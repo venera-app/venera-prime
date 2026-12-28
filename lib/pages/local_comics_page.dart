@@ -235,7 +235,6 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   int? folder;
   bool uncategorized = false;
   bool customOrder = false;
-  bool showFavoriteFilter = false;
   LocalFavoriteFilter favoriteFilter = LocalFavoriteFilter.all;
 
   String keyword = "";
@@ -673,28 +672,6 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
         )?.clamp(-1, 4) ??
         0;
     List<Widget> normalActions = [
-      PopupMenuButton<int>(
-        icon: const Icon(Icons.grid_view),
-        tooltip: 'Category layout'.tl,
-        initialValue: columns,
-        itemBuilder: (context) => [
-          for (final i in [0, 1, 2, 3, 4, -1])
-            PopupMenuItem(
-              value: i,
-              child: Text(
-                i == 0
-                    ? 'Auto wrap'.tl
-                    : i == -1
-                    ? 'Horizontal scrolling'.tl
-                    : '@c columns'.tlParams({'c': '$i'}),
-              ),
-            ),
-        ],
-        onSelected: (value) {
-          setState(() => appdata.implicitData['localCategoryColumns'] = value);
-          appdata.writeImplicitData();
-        },
-      ),
       MenuButton(
         entries: [
           MenuEntry(
@@ -748,6 +725,28 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
             ),
           ],
         ],
+      ),
+      PopupMenuButton<int>(
+        icon: const Icon(Icons.grid_view),
+        tooltip: 'Category layout'.tl,
+        initialValue: columns,
+        itemBuilder: (context) => [
+          for (final i in [0, 1, 2, 3, 4, -1])
+            PopupMenuItem(
+              value: i,
+              child: Text(
+                i == 0
+                    ? 'Auto wrap'.tl
+                    : i == -1
+                    ? 'Horizontal scrolling'.tl
+                    : '@c columns'.tlParams({'c': '$i'}),
+              ),
+            ),
+        ],
+        onSelected: (value) {
+          setState(() => appdata.implicitData['localCategoryColumns'] = value);
+          appdata.writeImplicitData();
+        },
       ),
       Tooltip(
         message: "Search".tl,
@@ -847,22 +846,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
               padding: const EdgeInsets.all(8),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  final toggleButton = IconButton(
-                    key: const ValueKey('local-fav-filter-toggle'),
-                    tooltip: 'Favorite status'.tl,
-                    visualDensity: VisualDensity.compact,
-                    icon: Icon(
-                      showFavoriteFilter
-                          ? Icons.keyboard_arrow_up
-                          : Icons.keyboard_arrow_down,
-                    ),
-                    onPressed: () {
-                      setState(() {
-                        showFavoriteFilter = !showFavoriteFilter;
-                      });
-                    },
-                  );
-                  final coreChips = <Widget>[
+                  final chips = <Widget>[
                     ChoiceChip(
                       label: Text('All'.tl),
                       selected: folder == null && !uncategorized,
@@ -881,8 +865,6 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                         update();
                       },
                     ),
-                  ];
-                  final folderChips = <Widget>[
                     for (final f in LocalManager().library.folders)
                       ChoiceChip(
                         label: Text(
@@ -901,70 +883,29 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   if (columns == -1) {
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      child: Row(
-                        spacing: 8,
-                        children: [...coreChips, toggleButton, ...folderChips],
-                      ),
+                      child: Row(spacing: 8, children: chips),
                     );
                   }
-                  if (columns == 0) {
-                    return Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [...coreChips, toggleButton, ...folderChips],
-                    );
-                  }
-                  final allChips = [...coreChips, ...folderChips];
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
                     children: [
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (context, innerConstraints) => Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: [
-                              for (final chip in allChips)
-                                SizedBox(
-                                  width:
-                                      (innerConstraints.maxWidth -
-                                          (columns - 1) * 8) /
-                                      columns,
-                                  child: chip,
-                                ),
-                            ],
+                      for (final chip in chips)
+                        if (columns == 0)
+                          chip
+                        else
+                          SizedBox(
+                            width:
+                                (constraints.maxWidth - (columns - 1) * 8) /
+                                columns,
+                            child: chip,
                           ),
-                        ),
-                      ),
-                      toggleButton,
                     ],
                   );
                 },
               ),
             ),
           ),
-          if (showFavoriteFilter)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      for (final option in _favoriteFilterOptions)
-                        ChoiceChip(
-                          key: ValueKey('local-fav-chip-${option.suffix}'),
-                          label: Text(option.label.tl),
-                          selected: favoriteFilter == option.filter,
-                          onSelected: (_) => _setFavoriteFilter(option.filter),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
           SliverGridComics(
             itemWrapper: (c, child) {
               final comic = c as LocalComic;
