@@ -48,8 +48,7 @@ class CachedImageProvider
     }
     try {
       if (isLocalFile) {
-        var file = File(url.substring(7));
-        return await file.readAsBytes();
+        return await readLocalFileBytes(url);
       }
       await for (var progress in ImageDownloader.loadThumbnail(url, sourceKey, cid)) {
         checkStop();

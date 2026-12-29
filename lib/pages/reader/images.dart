@@ -281,7 +281,40 @@ class _GalleryModeState extends State<_GalleryMode>
     Future.microtask(() {
       context.readerScaffold.setFloatingButton(0);
     });
+    _scheduleCache(reader.page);
     super.initState();
+  }
+
+  int? _lastCachedPage;
+  Object? _lastPreCacheSignature;
+  bool _cacheScheduled = false;
+  int? _pendingCachePage;
+
+  void _scheduleCache(int startPage) {
+    _pendingCachePage = startPage;
+    if (_cacheScheduled) return;
+    _cacheScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _cacheScheduled = false;
+      final page = _pendingCachePage;
+      _pendingCachePage = null;
+      if (!mounted || page == null || page <= 0 || page > totalPages) return;
+      if (isChapterCommentsPage(page)) return;
+      final signature = (
+        preCacheCount,
+        reader.cid,
+        reader.eid,
+        reader.images,
+        reader.twoPageSpread,
+        reader.spreadLayoutRevision,
+      );
+      if (_lastCachedPage == page && _lastPreCacheSignature == signature) {
+        return;
+      }
+      _lastCachedPage = page;
+      _lastPreCacheSignature = signature;
+      cache(page);
+    });
   }
 
   /// Get the range of images for the given page. [page] is 1-based.
@@ -300,6 +333,7 @@ class _GalleryModeState extends State<_GalleryMode>
   }
 
   void cache(int startPage) {
+    final localAhead = math.min(preCacheCount, 3);
     for (int i = startPage - 1; i <= startPage + preCacheCount; i++) {
       if (i == startPage ||
           i <= 0 ||
@@ -307,19 +341,30 @@ class _GalleryModeState extends State<_GalleryMode>
           isChapterCommentsPage(i)) {
         continue;
       }
-      _cachePage(i, i == startPage + 1 || i == startPage - 1);
+      _cachePage(
+        i,
+        shouldPreCache: i == startPage + 1 || i == startPage - 1,
+        shouldPreCacheLocal: i >= startPage - 1 && i <= startPage + localAhead,
+      );
     }
   }
 
-  void _cachePage(int page, bool shouldPreCache) {
+  void _cachePage(
+    int page, {
+    required bool shouldPreCache,
+    required bool shouldPreCacheLocal,
+  }) {
     if (isChapterCommentsPage(page)) return;
     var (startIndex, endIndex) = getPageImagesRange(page);
     for (int i = startIndex; i < endIndex; i++) {
-      if (shouldPreCache && reader.twoPageSpread) {
+      if (i < 0 || i >= reader.images!.length) continue;
+      final isLocal = reader.images![i].startsWith('file://');
+      final doPrecache = isLocal ? shouldPreCacheLocal : shouldPreCache;
+      if (doPrecache && reader.twoPageSpread) {
         _precacheSpreadImage(i);
-      } else if (shouldPreCache) {
+      } else if (doPrecache) {
         _precacheImage(i + 1, context);
-      } else {
+      } else if (!isLocal) {
         _preDownloadImage(i + 1, context);
       }
     }
@@ -430,6 +475,7 @@ class _GalleryModeState extends State<_GalleryMode>
                 ? Axis.vertical
                 : Axis.horizontal,
             itemCount: totalPages + 2,
+            allowImplicitScrolling: true,
             builder: (BuildContext context, int index) {
               if (index == 0 || index == totalPages + 1) {
                 return PhotoViewGalleryPageOptions.customChild(
@@ -445,8 +491,6 @@ class _GalleryModeState extends State<_GalleryMode>
                   startIndex,
                   endIndex,
                 );
-
-                cache(index);
 
                 photoViewControllers[index] ??= PhotoViewController();
 
@@ -539,6 +583,7 @@ class _GalleryModeState extends State<_GalleryMode>
               } else {
                 reader.setPage(i);
                 context.readerScaffold.update();
+                _scheduleCache(i);
                 // Auto close toolbar when entering chapter comments page
                 if (isChapterCommentsPage(i) && context.readerScaffold.isOpen) {
                   context.readerScaffold.openOrClose();
@@ -856,7 +901,7 @@ class _GalleryModeState extends State<_GalleryMode>
     var imageKey = getImageKeyByOffset(offset);
     if (imageKey == null) return null;
     if (imageKey.startsWith("file://")) {
-      return await File(imageKey.substring(7)).readAsBytes();
+      return await readLocalFileBytes(imageKey);
     } else {
       return CacheManager().readCache(
         "$imageKey@${context.reader.type.sourceKey}@${context.reader.cid}@${context.reader.eid}",
@@ -1213,10 +1258,19 @@ class _ContinuousModeState extends State<_ContinuousMode>
   }
 
   void cacheImages(int current) {
+    final localAhead = math.min(preCacheCount, 2);
     for (int i = current + 1; i <= current + preCacheCount; i++) {
       if (i <= reader.maxPage && !cached[i]) {
-        _preDownloadImage(i, context);
-        cached[i] = true;
+        final imageKey = reader.images![i - 1];
+        if (imageKey.startsWith('file://')) {
+          if (i <= current + localAhead) {
+            _precacheImage(i, context);
+            cached[i] = true;
+          }
+        } else {
+          _preDownloadImage(i, context);
+          cached[i] = true;
+        }
       }
     }
   }
@@ -1708,7 +1762,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
     var imageKey = getImageKeyByOffset(offset);
     if (imageKey == null) return null;
     if (imageKey.startsWith("file://")) {
-      return await File(imageKey.substring(7)).readAsBytes();
+      return await readLocalFileBytes(imageKey);
     } else {
       return CacheManager().readCache(
         "$imageKey@${context.reader.type.sourceKey}@${context.reader.cid}@${context.reader.eid}",
@@ -1759,7 +1813,12 @@ void _precacheImage(int page, BuildContext context) {
   if (page <= 0 || page > context.reader.images!.length) {
     return;
   }
-  precacheImage(_createImageProvider(page, context), context);
+  final provider = _createImageProvider(page, context);
+  final status = PaintingBinding.instance.imageCache.statusForKey(provider);
+  if (status.keepAlive || status.pending) {
+    return;
+  }
+  precacheImage(provider, context);
 }
 
 /// [_preDownloadImage] is used to download the image for the given page.

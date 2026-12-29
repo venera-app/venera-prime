@@ -235,11 +235,17 @@ class HistoryManager with ChangeNotifier {
     }
   }
 
+  static void _configureDb(Database db) {
+    db.execute('PRAGMA busy_timeout = 5000;');
+    db.execute('PRAGMA journal_mode = WAL;');
+  }
+
   Future<void> _initInternal() async {
     if (isInitialized) return;
     final dbPath = "${App.dataPath}/history.db";
     try {
       _db = sqlite3.open(dbPath);
+      _configureDb(_db);
       final integrity = _db.select('PRAGMA integrity_check;');
       if (integrity.isEmpty || integrity.first[0] != 'ok') {
         throw StateError('history database integrity check failed');
@@ -274,6 +280,7 @@ class HistoryManager with ChangeNotifier {
       );
       File(dbPath).renameSync(backup.path);
       _db = sqlite3.open(dbPath);
+      _configureDb(_db);
       _db.execute("""
         create table history (
           id text not null, title text, subtitle text, cover text,

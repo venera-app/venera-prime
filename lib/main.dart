@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flex_seed_scheme/flex_seed_scheme.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -31,6 +32,9 @@ void main(List<String> args) {
     runZonedGuarded(
       () async {
         WidgetsFlutterBinding.ensureInitialized();
+        if (Platform.isAndroid) {
+          GestureBinding.instance.resamplingEnabled = true;
+        }
         final initializationFailure = await init();
         runApp(MyApp(initializationFailure: initializationFailure));
         if (initializationFailure == null && App.isDesktop) {

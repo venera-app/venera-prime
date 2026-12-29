@@ -232,6 +232,25 @@ void isolateWorker(SendPort sp) {
   });
 }
 
+class _SafWorkerSlot {
+  _SafWorkerSlot(this.isolate, this.sendPort, this.responsePort, this.exitPort);
+
+  final Isolate isolate;
+  final SendPort sendPort;
+  final ReceivePort responsePort;
+  final ReceivePort exitPort;
+  int inFlight = 0;
+  bool disposed = false;
+
+  void dispose() {
+    if (disposed) return;
+    disposed = true;
+    responsePort.close();
+    exitPort.close();
+    isolate.kill(priority: Isolate.immediate);
+  }
+}
+
 class SAFTaskWorker {
   factory SAFTaskWorker() =>
       instance ?? (instance = SAFTaskWorker._());
@@ -239,14 +258,32 @@ class SAFTaskWorker {
   SAFTaskWorker._();
 
   static SAFTaskWorker? instance;
+  static const int _workerCount = 2;
 
-  Isolate? _isolate;
-  late SendPort _sendPort;
-  ReceivePort? _responsePort;
-  final _completerMap = <int, Completer>{};
+  final _workers = <_SafWorkerSlot>[];
+  final _pendingReadyPorts = <ReceivePort>{};
+  final _completerMap = <int, (Completer, _SafWorkerSlot)>{};
+  int _nextTaskId = 0;
+  int _nextRoundRobin = 0;
   bool _initialized = false;
   int _generation = 0;
   Future<void>? _initializing;
+
+  void _failSlotTasks(_SafWorkerSlot slot, Object error) {
+    final toFail = <int>[];
+    _completerMap.forEach((taskId, entry) {
+      if (identical(entry.$2, slot)) toFail.add(taskId);
+    });
+    for (final taskId in toFail) {
+      final entry = _completerMap.remove(taskId);
+      if (entry != null && !entry.$1.isCompleted) {
+        entry.$1.completeError(error);
+      }
+    }
+    slot.inFlight = 0;
+    _workers.remove(slot);
+    slot.dispose();
+  }
 
   Future<void> init() {
     if (_initialized) return Future<void>.value();
@@ -263,42 +300,103 @@ class SAFTaskWorker {
   }
 
   Future<void> _initInternal(int gen) async {
-    final readyPort = ReceivePort();
-    final responsePort = ReceivePort();
-    Isolate? isolate;
+    final spawned = <_SafWorkerSlot>[];
     try {
-      isolate = await Isolate.spawn(isolateWorker, readyPort.sendPort);
-      final sendPort = await readyPort.first as SendPort;
-      readyPort.close();
-      if (gen != _generation) {
-        responsePort.close();
-        isolate.kill(priority: Isolate.immediate);
-        return;
-      }
-      responsePort.listen((message) {
-        if (message is List) {
-          final taskId = message[0] as int;
-          final result = message[1];
-          final completer = _completerMap.remove(taskId);
-          if (completer != null) {
-            if (message.length > 2) {
-              completer.completeError(FileSystemException(message[2] as String));
-            } else {
-              completer.complete(result);
+      for (var i = 0; i < _workerCount; i++) {
+        final readyPort = ReceivePort();
+        final responsePort = ReceivePort();
+        final exitPort = ReceivePort();
+        _pendingReadyPorts.add(readyPort);
+        Isolate? isolate;
+        try {
+          isolate = await Isolate.spawn(
+            isolateWorker,
+            readyPort.sendPort,
+            onExit: exitPort.sendPort,
+          );
+          final sendPort = await readyPort.first.timeout(
+            const Duration(seconds: 10),
+          ) as SendPort;
+          readyPort.close();
+          _pendingReadyPorts.remove(readyPort);
+          if (gen != _generation) {
+            responsePort.close();
+            exitPort.close();
+            isolate.kill(priority: Isolate.immediate);
+            for (final worker in spawned) {
+              worker.dispose();
             }
+            return;
           }
+          final slot = _SafWorkerSlot(isolate, sendPort, responsePort, exitPort);
+          exitPort.listen((_) {
+            if (!slot.disposed) {
+              _failSlotTasks(slot, StateError('SAFTaskWorker exited unexpectedly'));
+            }
+          });
+          responsePort.listen(
+            (message) {
+              if (message is List) {
+                final taskId = message[0] as int;
+                final result = message[1];
+                final entry = _completerMap.remove(taskId);
+                if (entry != null) {
+                  final (completer, owner) = entry;
+                  if (owner.inFlight > 0) owner.inFlight--;
+                  if (message.length > 2) {
+                    completer.completeError(
+                      FileSystemException(message[2] as String),
+                    );
+                  } else {
+                    completer.complete(result);
+                  }
+                }
+              }
+            },
+            onError: (Object error) {
+              _failSlotTasks(slot, error);
+            },
+            onDone: () {
+              if (!slot.disposed) {
+                _failSlotTasks(slot, StateError('SAFTaskWorker response port closed'));
+              }
+            },
+          );
+          spawned.add(slot);
+        } catch (_) {
+          _pendingReadyPorts.remove(readyPort);
+          responsePort.close();
+          exitPort.close();
+          readyPort.close();
+          isolate?.kill(priority: Isolate.immediate);
+          rethrow;
         }
-      });
-      _isolate = isolate;
-      _sendPort = sendPort;
-      _responsePort = responsePort;
+      }
+      _workers
+        ..clear()
+        ..addAll(spawned);
       _initialized = true;
     } catch (_) {
-      responsePort.close();
-      readyPort.close();
-      isolate?.kill(priority: Isolate.immediate);
+      for (final worker in spawned) {
+        worker.dispose();
+      }
       rethrow;
     }
+  }
+
+  _SafWorkerSlot _pickWorker() {
+    var bestIndex = _nextRoundRobin % _workers.length;
+    var best = _workers[bestIndex];
+    for (var offset = 1; offset < _workers.length; offset++) {
+      final candidateIndex = (_nextRoundRobin + offset) % _workers.length;
+      final candidate = _workers[candidateIndex];
+      if (candidate.inFlight < best.inFlight) {
+        best = candidate;
+        bestIndex = candidateIndex;
+      }
+    }
+    _nextRoundRobin = (bestIndex + 1) % _workers.length;
+    return best;
   }
 
   Future<T> runTask<T>(Function func, List<dynamic> args) async {
@@ -309,14 +407,22 @@ class SAFTaskWorker {
       }
       await initializing;
     }
-    final responsePort = _responsePort;
-    if (!_initialized || responsePort == null) {
+    if (!_initialized || _workers.isEmpty) {
       throw StateError('SAFTaskWorker is not initialized');
     }
+    final slot = _pickWorker();
+    final taskId = ++_nextTaskId;
     final completer = Completer<T>();
-    _completerMap[completer.hashCode] = completer;
+    _completerMap[taskId] = (completer, slot);
+    slot.inFlight++;
 
-    _sendPort.send([completer.hashCode, func, args, responsePort.sendPort]);
+    try {
+      slot.sendPort.send([taskId, func, args, slot.responsePort.sendPort]);
+    } catch (error) {
+      _completerMap.remove(taskId);
+      if (slot.inFlight > 0) slot.inFlight--;
+      completer.completeError(error);
+    }
     return completer.future;
   }
 
@@ -324,13 +430,17 @@ class SAFTaskWorker {
     _generation++;
     _initialized = false;
     _initializing = null;
-    _responsePort?.close();
-    _responsePort = null;
-    _isolate?.kill(priority: Isolate.immediate);
-    _isolate = null;
+    for (final readyPort in _pendingReadyPorts.toList()) {
+      readyPort.close();
+    }
+    _pendingReadyPorts.clear();
+    for (final worker in _workers.toList()) {
+      worker.dispose();
+    }
+    _workers.clear();
     final pending = _completerMap.values.toList();
     _completerMap.clear();
-    for (final completer in pending) {
+    for (final (completer, _) in pending) {
       if (!completer.isCompleted) {
         completer.completeError(StateError('SAFTaskWorker disposed'));
       }

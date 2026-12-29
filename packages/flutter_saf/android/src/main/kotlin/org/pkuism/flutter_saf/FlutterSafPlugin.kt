@@ -202,13 +202,26 @@ class FlutterSafPlugin: FlutterPlugin, MethodCallHandler, PluginRegistry.Activit
   override fun onDetachedFromActivityForConfigChanges() { }
 }
 
-class RefCountUri(val uri: Uri) {
+class RefCountUri(
+  var uri: Uri,
+  var parentUri: Uri? = null,
+  var name: String? = null,
+  var isDir: Boolean? = null,
+) {
   var refCount: Int = 1
 }
+
+private data class HandleSnapshot(
+  val uri: Uri,
+  val parentUri: Uri?,
+  val name: String?,
+  val isDir: Boolean?,
+)
 
 class SAFPathWrapper(private val myContext: Context) {
   val mediaTypePrefix: String = "android://"
   private val _roots: ConcurrentHashMap<String, Uri> = ConcurrentHashMap()
+  private val _dirCache = SafDirectoryCache<Uri>()
   private val _uriHandles: HashMap<Uri, Int> = HashMap()
   private var nextHandle = 0
   private val _handles: HashMap<Int, RefCountUri> = HashMap()
@@ -246,40 +259,121 @@ class SAFPathWrapper(private val myContext: Context) {
     return Pair(key.length, _roots[key]!!)
   }
 
-  private fun child(parent: Uri, name: String): Uri? {
-    val uri = DocumentsContract.buildChildDocumentsUriUsingTree(parent, DocumentsContract.getDocumentId(parent))
-    val cursor = myContext.contentResolver.query(uri, arrayOf(
-      DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-      DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
-      ?: throw java.io.IOException("Provider did not return children")
+  private data class ResolvedDoc(
+    val uri: Uri,
+    val parentUri: Uri?,
+    val name: String?,
+    val isDir: Boolean,
+  )
+
+  private fun loadChildren(parent: Uri): Map<String, SafDirectoryCache.ChildNode<Uri>> {
+    val expectedVersion = _dirCache.currentVersion(parent)
+    val uri = DocumentsContract.buildChildDocumentsUriUsingTree(
+      parent,
+      DocumentsContract.getDocumentId(parent),
+    )
+    val cursor = myContext.contentResolver.query(
+      uri,
+      arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+      ),
+      null,
+      null,
+      null,
+    ) ?: throw java.io.IOException("Provider did not return children")
+    val entries = HashMap<String, SafDirectoryCache.ChildNode<Uri>>()
+    var complete = true
     cursor.use { c ->
       while (c.moveToNext()) {
-        if (c.getString(1) == name) return DocumentsContract.buildDocumentUriUsingTree(parent, c.getString(0))
+        val docId = c.getString(0)
+        val name = c.getString(1)
+        if (docId == null || name == null) {
+          complete = false
+          continue
+        }
+        val mime = c.getString(2)
+        val childUri = DocumentsContract.buildDocumentUriUsingTree(parent, docId)
+        val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+        entries[name] = SafDirectoryCache.ChildNode(childUri, isDir)
       }
     }
-    return null
+    if (complete) {
+      _dirCache.putListingIfCurrent(parent, expectedVersion, entries)
+    }
+    return entries
   }
 
-  private fun resolve(path: String, create: Boolean = false, recursive: Boolean = false,
-                      isFile: Boolean = false, type: String = "application/octet-stream"): Uri? {
+  private fun childNode(
+    parent: Uri,
+    name: String,
+    refreshOnMiss: Boolean = true,
+  ): SafDirectoryCache.ChildNode<Uri>? {
+    if (_dirCache.hasListing(parent)) {
+      _dirCache.getChild(parent, name)?.let { return it }
+      if (!refreshOnMiss) return null
+    }
+    return loadChildren(parent)[name]
+  }
+
+  private fun child(parent: Uri, name: String, refreshOnMiss: Boolean = true): Uri? =
+    childNode(parent, name, refreshOnMiss)?.uri
+
+  private fun resolveNode(
+    path: String,
+    create: Boolean = false,
+    recursive: Boolean = false,
+    isFile: Boolean = false,
+    type: String = "application/octet-stream",
+  ): ResolvedDoc? {
     val root = getRootUriByName(path) ?: return null
-    var current = DocumentsContract.buildDocumentUriUsingTree(root.second, DocumentsContract.getTreeDocumentId(root.second))
+    var current = DocumentsContract.buildDocumentUriUsingTree(
+      root.second,
+      DocumentsContract.getTreeDocumentId(root.second),
+    )
     val relative = path.substring(root.first).removePrefix("/")
-    if (relative.isEmpty()) return current
+    if (relative.isEmpty()) {
+      return ResolvedDoc(current, null, null, true)
+    }
     val segments = relative.split("/")
     if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
+    var parentUri: Uri? = null
+    var lastName: String? = null
+    var currentIsDir = true
     for ((index, name) in segments.withIndex()) {
       val last = index == segments.lastIndex
-      val found = child(current, name)
-      current = found ?: if (create && (last || recursive)) {
-        createFile(current, name, if (last && isFile) type else DocumentsContract.Document.MIME_TYPE_DIR)
-          ?: return null
-      } else return null
-      if ((!last || (create && !isFile)) && getUriMime(current) != DocumentsContract.Document.MIME_TYPE_DIR) return null
-      if (last && create && isFile && getUriMime(current) == DocumentsContract.Document.MIME_TYPE_DIR) return null
+      val parent = current
+      val found = childNode(parent, name, refreshOnMiss = true)
+      val nextIsDir: Boolean
+      current = if (found != null) {
+        nextIsDir = found.isDir
+        found.uri
+      } else if (create && (last || recursive)) {
+        val createMime = if (last && isFile) type else DocumentsContract.Document.MIME_TYPE_DIR
+        val created = createFile(parent, name, createMime) ?: return null
+        _dirCache.invalidateDir(parent)
+        nextIsDir = !(last && isFile)
+        created
+      } else {
+        return null
+      }
+      if ((!last || (create && !isFile)) && !nextIsDir) return null
+      if (last && create && isFile && nextIsDir) return null
+      parentUri = parent
+      lastName = name
+      currentIsDir = nextIsDir
     }
-    return current
+    return ResolvedDoc(current, parentUri, lastName, currentIsDir)
   }
+
+  private fun resolve(
+    path: String,
+    create: Boolean = false,
+    recursive: Boolean = false,
+    isFile: Boolean = false,
+    type: String = "application/octet-stream",
+  ): Uri? = resolveNode(path, create, recursive, isFile, type)?.uri
 
   // Query size on the child cursor, without reopening every file by path.
   fun fileSizes(path: String): Map<String, Long> {
@@ -332,6 +426,8 @@ class SAFPathWrapper(private val myContext: Context) {
     )
     val rootImages = ArrayList<String>()
     val chapterDirs = ArrayList<kotlin.Pair<String, Uri>>()
+    val rootCacheEntries = HashMap<String, SafDirectoryCache.ChildNode<Uri>>()
+    val rootExpectedVersion = _dirCache.currentVersion(comicUri)
     val rootCursor = resolver.query(
       rootChildrenUri,
       arrayOf(
@@ -349,15 +445,17 @@ class SAFPathWrapper(private val myContext: Context) {
         val docId = c.getString(0) ?: throw IOException("Missing document ID")
         val name = requireValidDocumentName(c.getString(1))
         val mime = c.getString(2)
-        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-          chapterDirs.add(
-            name to DocumentsContract.buildDocumentUriUsingTree(comicUri, docId)
-          )
+        val childUri = DocumentsContract.buildDocumentUriUsingTree(comicUri, docId)
+        val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+        rootCacheEntries[name] = SafDirectoryCache.ChildNode(childUri, isDir)
+        if (isDir) {
+          chapterDirs.add(name to childUri)
         } else if (isImageDocumentName(name, imageExtensions)) {
           rootImages.add(name)
         }
       }
     }
+    _dirCache.putListingIfCurrent(comicUri, rootExpectedVersion, rootCacheEntries)
 
     val invalid = AtomicBoolean(false)
     val invalidChapter = AtomicReference<String?>(null)
@@ -370,9 +468,11 @@ class SAFPathWrapper(private val myContext: Context) {
         chapterUri,
         DocumentsContract.getDocumentId(chapterUri)
       )
+      val chapterExpectedVersion = _dirCache.currentVersion(chapterUri)
       val cursor = resolver.query(
         childUri,
         arrayOf(
+          DocumentsContract.Document.COLUMN_DOCUMENT_ID,
           DocumentsContract.Document.COLUMN_DISPLAY_NAME,
           DocumentsContract.Document.COLUMN_MIME_TYPE
         ),
@@ -381,20 +481,34 @@ class SAFPathWrapper(private val myContext: Context) {
         null
       ) ?: throw IOException("Provider did not return children for chapter: $chapterName")
       var firstImage: String? = null
+      var completeListing = true
+      val chapterEntries = HashMap<String, SafDirectoryCache.ChildNode<Uri>>()
       cursor.use { c ->
         while (c.moveToNext()) {
           if (_shutdown || invalid.get() || scanError.get() != null) return
-          val name = requireValidDocumentName(c.getString(0))
-          val mime = c.getString(1)
+          val docId = c.getString(0)
+          val name = requireValidDocumentName(c.getString(1))
+          val mime = c.getString(2)
           if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
             invalidChapter.compareAndSet(null, chapterName)
             invalid.set(true)
             return
           }
+          if (docId != null) {
+            chapterEntries[name] = SafDirectoryCache.ChildNode(
+              DocumentsContract.buildDocumentUriUsingTree(chapterUri, docId),
+              false,
+            )
+          } else {
+            completeListing = false
+          }
           if (firstImage == null && isImageDocumentName(name, imageExtensions)) {
             firstImage = name
           }
         }
+      }
+      if (completeListing) {
+        _dirCache.putListingIfCurrent(chapterUri, chapterExpectedVersion, chapterEntries)
       }
       firstImage?.let { chapterFirstImages[chapterName] = it }
     }
@@ -568,6 +682,7 @@ class SAFPathWrapper(private val myContext: Context) {
     val dir = getDocumentUri(parent) ?: throw IOException("Chapter directory is unavailable")
     val resolver = myContext.contentResolver
     val doc = createFile(dir, name) ?: throw IOException("Failed to create $name")
+    _dirCache.invalidateDir(dir)
     try {
       val createdName = resolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
@@ -577,6 +692,7 @@ class SAFPathWrapper(private val myContext: Context) {
       output.use { it.write(bytes) }
     } catch (e: Throwable) {
       try { DocumentsContract.deleteDocument(resolver, doc) } catch (_: Exception) {}
+      _dirCache.invalidateDir(dir)
       throw e
     }
   }
@@ -661,77 +777,89 @@ class SAFPathWrapper(private val myContext: Context) {
 
         val dirUris = HashMap<String, Uri>()
         dirUris[""] = dstRoot
-        for ((parentRel, name) in dirsToCreate) {
-          if (job.cancelled.get()) return@Thread
-          val parentUri = dirUris[parentRel]!!
-          val created = child(parentUri, name) ?: createDir(parentUri, name)
-            ?: throw IOException("Failed to create directory: $name")
-          val childRel = if (parentRel.isEmpty()) name else "$parentRel/$name"
-          dirUris[childRel] = created
-        }
-        if (filesToCopy.isEmpty()) return@Thread
+        try {
+          for ((parentRel, name) in dirsToCreate) {
+            if (job.cancelled.get()) return@Thread
+            val parentUri = dirUris[parentRel]!!
+            val created = child(parentUri, name, refreshOnMiss = false) ?: run {
+              val newDir = createDir(parentUri, name)
+                ?: throw IOException("Failed to create directory: $name")
+              _dirCache.invalidateDir(parentUri)
+              newDir
+            }
+            val childRel = if (parentRel.isEmpty()) name else "$parentRel/$name"
+            dirUris[childRel] = created
+          }
+          if (filesToCopy.isEmpty()) return@Thread
 
-        val actualWorkers = minOf(workers, filesToCopy.size)
-        val pool = Executors.newFixedThreadPool(actualWorkers)
-        val workQueue = ConcurrentLinkedQueue(filesToCopy)
-        val latch = CountDownLatch(actualWorkers)
-        for (w in 0 until actualWorkers) {
-          pool.execute {
-            val buffer = ByteArray(256 * 1024)
-            try {
-              while (!job.cancelled.get() && job.error.get() == null) {
-                val item = workQueue.poll() ?: break
-                val parentUri = dirUris[item.parentRel]!!
-                val dstDoc = createFile(parentUri, item.name, "application/octet-stream")
-                  ?: throw IOException("Failed to create file: ${item.name}")
-                try {
-                  val input = if (item.localFile != null) {
-                    FileInputStream(item.localFile)
-                  } else {
-                    resolver.openInputStream(item.srcUri!!)
-                      ?: throw IOException("Failed to open source: ${item.name}")
-                  }
-                  input.use { ins ->
-                    val out = try {
-                      resolver.openOutputStream(dstDoc, "wt")
-                    } catch (_: UnsupportedOperationException) {
-                      null
-                    } ?: resolver.openOutputStream(dstDoc)
-                      ?: throw IOException("Failed to open destination: ${item.name}")
-                    out.use { outs ->
-                      var copied = 0L
-                      while (true) {
-                        if (job.cancelled.get()) {
-                          throw java.util.concurrent.CancellationException("Copy cancelled")
-                        }
-                        val n = ins.read(buffer)
-                        if (n <= 0) break
-                        outs.write(buffer, 0, n)
-                        copied += n
-                        job.completedBytes.addAndGet(n.toLong())
-                      }
-                      if (item.expectedSize != null && copied != item.expectedSize) throw IOException("Incomplete source: ${item.name}")
-                      outs.flush()
+          val actualWorkers = minOf(workers, filesToCopy.size)
+          val pool = Executors.newFixedThreadPool(actualWorkers)
+          val workQueue = ConcurrentLinkedQueue(filesToCopy)
+          val latch = CountDownLatch(actualWorkers)
+          for (w in 0 until actualWorkers) {
+            pool.execute {
+              val buffer = ByteArray(256 * 1024)
+              try {
+                while (!job.cancelled.get() && job.error.get() == null) {
+                  val item = workQueue.poll() ?: break
+                  val parentUri = dirUris[item.parentRel]!!
+                  val dstDoc = createFile(parentUri, item.name, "application/octet-stream")
+                    ?: throw IOException("Failed to create file: ${item.name}")
+                  _dirCache.invalidateDir(parentUri)
+                  try {
+                    val input = if (item.localFile != null) {
+                      FileInputStream(item.localFile)
+                    } else {
+                      resolver.openInputStream(item.srcUri!!)
+                        ?: throw IOException("Failed to open source: ${item.name}")
                     }
+                    input.use { ins ->
+                      val out = try {
+                        resolver.openOutputStream(dstDoc, "wt")
+                      } catch (_: UnsupportedOperationException) {
+                        null
+                      } ?: resolver.openOutputStream(dstDoc)
+                        ?: throw IOException("Failed to open destination: ${item.name}")
+                      out.use { outs ->
+                        var copied = 0L
+                        while (true) {
+                          if (job.cancelled.get()) {
+                            throw java.util.concurrent.CancellationException("Copy cancelled")
+                          }
+                          val n = ins.read(buffer)
+                          if (n <= 0) break
+                          outs.write(buffer, 0, n)
+                          copied += n
+                          job.completedBytes.addAndGet(n.toLong())
+                        }
+                        if (item.expectedSize != null && copied != item.expectedSize) throw IOException("Incomplete source: ${item.name}")
+                        outs.flush()
+                      }
+                    }
+                    job.completedFiles.incrementAndGet()
+                  } catch (e: Throwable) {
+                    try { DocumentsContract.deleteDocument(resolver, dstDoc) } catch (_: Exception) {}
+                    _dirCache.invalidateDir(parentUri)
+                    throw e
                   }
-                  job.completedFiles.incrementAndGet()
-                } catch (e: Throwable) {
-                  try { DocumentsContract.deleteDocument(resolver, dstDoc) } catch (_: Exception) {}
-                  throw e
                 }
+              } catch (e: Throwable) {
+                if (e !is java.util.concurrent.CancellationException) {
+                  job.error.compareAndSet(null, e.message ?: e.toString())
+                  job.cancelled.set(true)
+                }
+              } finally {
+                latch.countDown()
               }
-            } catch (e: Throwable) {
-              if (e !is java.util.concurrent.CancellationException) {
-                job.error.compareAndSet(null, e.message ?: e.toString())
-                job.cancelled.set(true)
-              }
-            } finally {
-              latch.countDown()
             }
           }
+          latch.await()
+          pool.shutdown()
+        } finally {
+          for (dirUri in dirUris.values) {
+            _dirCache.invalidateDir(dirUri)
+          }
         }
-        latch.await()
-        pool.shutdown()
       } catch (e: Throwable) {
         job.scanning.set(false)
         job.error.compareAndSet(null, e.message ?: e.toString())
@@ -766,20 +894,59 @@ class SAFPathWrapper(private val myContext: Context) {
     _copyJobs[opId]?.cancelled?.set(true)
   }
 
+  private fun queryStatJson(uri: Uri): String? {
+    myContext.contentResolver.query(uri, arrayOf(
+      DocumentsContract.Document.COLUMN_MIME_TYPE,
+      DocumentsContract.Document.COLUMN_SIZE,
+      DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+      if (c.moveToFirst()) return org.json.JSONObject().put("directory", c.getString(0) == DocumentsContract.Document.MIME_TYPE_DIR)
+        .put("size", if(c.isNull(1)) 0L else c.getLong(1))
+        .put("modified", if(c.isNull(2)) 0L else c.getLong(2)).toString()
+    }
+    return null
+  }
+
+  private fun refreshStaleEntry(
+    descriptor: Int,
+    meta: HandleSnapshot,
+    updateHandle: Boolean,
+  ): Uri? {
+    val parent = meta.parentUri ?: return null
+    val name = meta.name ?: return null
+    _dirCache.invalidateDir(parent)
+    val refreshed = try {
+      loadChildren(parent)[name]
+    } catch (_: Exception) {
+      null
+    } ?: return null
+    if (updateHandle && refreshed.uri != meta.uri) {
+      updateHandleUri(descriptor, meta.uri, refreshed.uri, refreshed.isDir)
+    }
+    return refreshed.uri
+  }
+
   @Keep
   fun statDoc(descriptor: Int): String? {
-    val uri = getDocumentUri(descriptor) ?: return null
+    val meta = getHandleSnapshot(descriptor) ?: return null
     try {
-      myContext.contentResolver.query(uri, arrayOf(
-        DocumentsContract.Document.COLUMN_MIME_TYPE,
-        DocumentsContract.Document.COLUMN_SIZE,
-        DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
-        if (c.moveToFirst()) return org.json.JSONObject().put("directory", c.getString(0) == DocumentsContract.Document.MIME_TYPE_DIR)
-          .put("size", if(c.isNull(1)) 0L else c.getLong(1))
-          .put("modified", if(c.isNull(2)) 0L else c.getLong(2)).toString()
-      }
-    } catch (_: Exception) { }
-    return null
+      queryStatJson(meta.uri)?.let { return it }
+    } catch (_: java.io.FileNotFoundException) {
+      val refreshedUri = refreshStaleEntry(descriptor, meta, updateHandle = false) ?: return null
+      return try {
+        queryStatJson(refreshedUri)
+      } catch (_: Exception) { null }
+    } catch (_: IllegalArgumentException) {
+      val refreshedUri = refreshStaleEntry(descriptor, meta, updateHandle = false) ?: return null
+      return try {
+        queryStatJson(refreshedUri)
+      } catch (_: Exception) { null }
+    } catch (_: Exception) {
+      return null
+    }
+    val refreshedUri = refreshStaleEntry(descriptor, meta, updateHandle = false) ?: return null
+    return try {
+      queryStatJson(refreshedUri)
+    } catch (_: Exception) { null }
   }
 
   //document descriptor:
@@ -801,14 +968,46 @@ class SAFPathWrapper(private val myContext: Context) {
   }
 
   @Synchronized
-  private fun setDocumentUri(doc: Uri): Int {
+  private fun getHandleSnapshot(descriptor: Int): HandleSnapshot? {
+    val existing = _handles[descriptor] ?: return null
+    return HandleSnapshot(existing.uri, existing.parentUri, existing.name, existing.isDir)
+  }
+
+  @Synchronized
+  private fun updateHandleUri(descriptor: Int, oldUri: Uri, newUri: Uri, isDir: Boolean?): Boolean {
+    val existing = _handles[descriptor] ?: return false
+    if (existing.uri != oldUri) return false
+    val occupier = _uriHandles[newUri]
+    if (occupier != null && occupier != descriptor) {
+      return false
+    }
+    if (_uriHandles[oldUri] == descriptor) {
+      _uriHandles.remove(oldUri)
+    }
+    existing.uri = newUri
+    if (isDir != null) existing.isDir = isDir
+    _uriHandles[newUri] = descriptor
+    return true
+  }
+
+  @Synchronized
+  private fun setDocumentUri(
+    doc: Uri,
+    parentUri: Uri? = null,
+    name: String? = null,
+    isDir: Boolean? = null,
+  ): Int {
     _uriHandles[doc]?.let { existing ->
-      _handles[existing]!!.refCount++
+      val entry = _handles[existing]!!
+      entry.refCount++
+      if (entry.parentUri == null && parentUri != null) entry.parentUri = parentUri
+      if (entry.name == null && name != null) entry.name = name
+      if (entry.isDir == null && isDir != null) entry.isDir = isDir
       return existing
     }
     do { nextHandle = if (nextHandle == Int.MAX_VALUE) 1 else nextHandle + 1 } while (_handles.containsKey(nextHandle))
     val descriptor = nextHandle
-    _handles[descriptor] = RefCountUri(doc)
+    _handles[descriptor] = RefCountUri(doc, parentUri, name, isDir)
     _uriHandles[doc] = descriptor
     return descriptor
   }
@@ -931,6 +1130,7 @@ class SAFPathWrapper(private val myContext: Context) {
     _copyJobs.clear()
     _handles.clear()
     _uriHandles.clear()
+    _dirCache.clear()
     _roots.clear()
     destroyNativeProxy()
   }
@@ -1004,8 +1204,11 @@ class SAFPathWrapper(private val myContext: Context) {
     }
 
     try {
-      val target = resolve(path) ?: return SpecialDescriptors.DOC_INVALID.id
-      return if (existsUri(target)) setDocumentUri(target) else SpecialDescriptors.DOC_INVALID.id
+      val target = resolveNode(path) ?: return SpecialDescriptors.DOC_INVALID.id
+      if (target.parentUri == null && !existsUri(target.uri)) {
+        return SpecialDescriptors.DOC_INVALID.id
+      }
+      return setDocumentUri(target.uri, target.parentUri, target.name, target.isDir)
     } catch (e1: Exception) {
       return SpecialDescriptors.DOC_INVALID.id
     }
@@ -1044,14 +1247,15 @@ class SAFPathWrapper(private val myContext: Context) {
     }
 
     return try {
-      val target = resolve(path, true, recursive, isFile, type)
+      val target = resolveNode(path, true, recursive, isFile, type)
         ?: return SpecialDescriptors.DOC_INVALID.id
-      setDocumentUri(target)
+      setDocumentUri(target.uri, target.parentUri, target.name, target.isDir)
     } catch (_: Exception) { SpecialDescriptors.DOC_INVALID.id }
   }
 
   fun _list(root: Uri): Pair<Pair<String, IntArray>, Pair<String, IntArray>>? {
     try {
+      val rootExpectedVersion = _dirCache.currentVersion(root)
       val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
         root,
         DocumentsContract.getDocumentId(root)
@@ -1071,32 +1275,30 @@ class SAFPathWrapper(private val myContext: Context) {
         val fileList = StringBuilder()
         val dirDescriptors = ArrayList<Int>()
         val fileDescriptors = ArrayList<Int>()
+        val cacheEntries = HashMap<String, SafDirectoryCache.ChildNode<Uri>>()
+        var completeListing = true
         while (q.moveToNext()) {
           val name = q.getString(0)
           if (name.isNullOrEmpty() || name == "." || name == ".." || name.contains("/")) throw java.io.IOException("Invalid document name")
           val mime = q.getString(1)
           val docId = q.getString(2)
-          if (mime.equals(DocumentsContract.Document.MIME_TYPE_DIR)) {
-            dirList.append("${Uri.encode(name)}|")
-            dirDescriptors.add(
-              setDocumentUri(
-                DocumentsContract.buildDocumentUriUsingTree(
-                  root,
-                  docId
-                )
-              )
-            )
-          } else {
-            fileList.append("${Uri.encode(name)}|")
-            fileDescriptors.add(
-              setDocumentUri(
-                DocumentsContract.buildDocumentUriUsingTree(
-                  root,
-                  docId
-                )
-              )
-            )
+          if (docId == null) {
+            completeListing = false
+            continue
           }
+          val childUri = DocumentsContract.buildDocumentUriUsingTree(root, docId)
+          if (mime.equals(DocumentsContract.Document.MIME_TYPE_DIR)) {
+            cacheEntries[name] = SafDirectoryCache.ChildNode(childUri, true)
+            dirList.append("${Uri.encode(name)}|")
+            dirDescriptors.add(setDocumentUri(childUri, root, name, true))
+          } else {
+            cacheEntries[name] = SafDirectoryCache.ChildNode(childUri, false)
+            fileList.append("${Uri.encode(name)}|")
+            fileDescriptors.add(setDocumentUri(childUri, root, name, false))
+          }
+        }
+        if (completeListing) {
+          _dirCache.putListingIfCurrent(root, rootExpectedVersion, cacheEntries)
         }
         if (dirList.lastIndex != -1) {
           dirList.deleteCharAt(dirList.lastIndex)
@@ -1221,9 +1423,11 @@ class SAFPathWrapper(private val myContext: Context) {
 
     if(flag) {
       DocumentsContract.deleteDocument(myContext.contentResolver, src)
+      _dirCache.clear()
       return dstInfo
     } else {
       DocumentsContract.deleteDocument(myContext.contentResolver, dstFile)
+      _dirCache.clear()
       return -6
     }
     } catch (_: Exception) { return -6 }
@@ -1272,10 +1476,13 @@ class SAFPathWrapper(private val myContext: Context) {
     if(flag) {
       if(!copy) {
         DocumentsContract.deleteDocument(myContext.contentResolver, src)
+        getHandleSnapshot(descriptor)?.parentUri?.let { _dirCache.invalidateDir(it) }
       }
+      getHandleSnapshot(dstInfo)?.parentUri?.let { _dirCache.invalidateDir(it) }
       return dstInfo
     } else {
       DocumentsContract.deleteDocument(myContext.contentResolver, dstFile)
+      getHandleSnapshot(dstInfo)?.parentUri?.let { _dirCache.invalidateDir(it) }
       return -5
     }
     } catch (_: Exception) { return -5 }
@@ -1299,6 +1506,7 @@ class SAFPathWrapper(private val myContext: Context) {
     if (!DocumentsContract.deleteDocument(myContext.contentResolver, root)) {
       return -1
     }
+    _dirCache.clear()
     0
     } catch (_: Exception) { -1 }
   }
@@ -1313,6 +1521,7 @@ class SAFPathWrapper(private val myContext: Context) {
     if (!DocumentsContract.deleteDocument(myContext.contentResolver, root)) {
       return -1
     }
+    getHandleSnapshot(descriptor)?.parentUri?.let { _dirCache.invalidateDir(it) }
     0
     } catch (_: Exception) { -1 }
   }
@@ -1326,27 +1535,50 @@ class SAFPathWrapper(private val myContext: Context) {
     return try { if (isUriFile(doc)) geturiFileSize(doc) else 0 } catch (_: Exception) { -1 }
   }
 
+  private fun openDescriptor(doc: Uri, mode: String): android.os.ParcelFileDescriptor? {
+    return try {
+      myContext.contentResolver.openFileDescriptor(doc, mode)
+    } catch (e: UnsupportedOperationException) {
+      // Cloud providers (including webdav-provider) may only expose write-only
+      // handles. Keep native/read-write support when it is available.
+      if (mode != "rwt") throw e
+      myContext.contentResolver.openFileDescriptor(doc, "wt")
+    }
+  }
+
+  private fun retryOpen(descriptor: Int, meta: HandleSnapshot, mode: String): Int {
+    val refreshedUri = if (mode == "r") {
+      refreshStaleEntry(descriptor, meta, updateHandle = true)
+    } else {
+      meta.parentUri?.let { _dirCache.invalidateDir(it) }
+      null
+    } ?: return -1
+    return try {
+      openDescriptor(refreshedUri, mode)?.detachFd() ?: -2
+    } catch (_: java.io.FileNotFoundException) {
+      -1
+    } catch (_: Exception) {
+      -2
+    }
+  }
+
   //returning a descriptor to cpp or an error code
   //-1 file not exist
   //-2 permission denied
   //-3 unknown error
   @Keep
   fun fopen(descriptor: Int, mode: String): Int {
-    if(descriptor <= 0) {
+    if (descriptor <= 0) {
       return -1
     }
-    val doc = getDocumentUri(descriptor) ?: return -1
+    val meta = getHandleSnapshot(descriptor) ?: return -1
     return try {
-      val pfd = try {
-        myContext.contentResolver.openFileDescriptor(doc, mode)
-      } catch (e: UnsupportedOperationException) {
-        // Cloud providers (including webdav-provider) may only expose write-only
-        // handles. Keep native/read-write support when it is available.
-        if (mode != "rwt") throw e
-        myContext.contentResolver.openFileDescriptor(doc, "wt")
-      }
-      pfd?.detachFd() ?: -2
-    } catch (e: Exception) {
+      openDescriptor(meta.uri, mode)?.detachFd() ?: -2
+    } catch (_: java.io.FileNotFoundException) {
+      retryOpen(descriptor, meta, mode)
+    } catch (_: IllegalArgumentException) {
+      retryOpen(descriptor, meta, mode)
+    } catch (_: Exception) {
       -2
     }
   }

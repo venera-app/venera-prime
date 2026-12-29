@@ -1709,13 +1709,13 @@ class LocalManager with ChangeNotifier {
       throw "Invalid ep";
     }
     var comic = find(id, type) ?? (throw "Comic Not Found");
-    var directory = Directory(comic.baseDir);
+    var directory = await openDirectoryAsync(comic.baseDir);
     if (comic.hasChapters) {
       var cid = ep is int
           ? comic.chapters!.ids.elementAt(ep - 1)
           : (ep as String);
       cid = getChapterDirectoryName(cid);
-      directory = Directory(FilePath.join(directory.path, cid));
+      directory = await openDirectoryAsync(FilePath.join(directory.path, cid));
     }
     var files = <File>[];
     await for (var entity in directory.list()) {

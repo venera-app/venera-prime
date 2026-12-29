@@ -747,8 +747,14 @@ class _ReaderState extends State<Reader>
       history!.time = DateTime.now();
       _updateHistoryTimer?.cancel();
       _updateHistoryTimer = Timer(const Duration(seconds: 1), () {
-        HistoryManager().addHistoryAsync(history!);
         _updateHistoryTimer = null;
+        unawaited(
+          HistoryManager()
+              .addHistoryAsync(history!)
+              .catchError((Object error, StackTrace stack) {
+                Log.error('History', error, stack);
+              }),
+        );
       });
     }
   }

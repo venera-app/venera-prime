@@ -118,9 +118,7 @@ class ImageFavoritesProvider
       if (page < 1 || page > images.length) {
         return null;
       }
-      return await File(
-        images[page - 1].replaceFirst('file://', ''),
-      ).readAsBytes();
+      return await readLocalFileBytes(images[page - 1]);
     } on FileSystemException {
       // Downloads can be moved or removed outside the app. Keep the usual
       // cache/network fallback available when the recorded file is missing.

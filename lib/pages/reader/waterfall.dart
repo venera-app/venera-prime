@@ -268,7 +268,7 @@ class _WaterfallModeState extends _ContinuousModeState {
       if (state is _ComicImageState && state.containsPoint(offset)) {
         final image = state.widget.image as ReaderImageProvider;
         if (image.imageKey.startsWith('file://')) {
-          return File(image.imageKey.substring(7)).readAsBytes();
+          return readLocalFileBytes(image.imageKey);
         }
         return CacheManager().readCache(
           '${image.imageKey}@${image.sourceKey}@${image.cid}@${image.eid}',

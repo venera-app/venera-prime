@@ -760,6 +760,16 @@ Future<File> openFileAsync(String path) async {
   return File(path);
 }
 
+/// Reads a local or SAF (`android://`) file without synchronous UI-thread
+/// SAF resolution or redundant `exists()` scans.
+Future<Uint8List> readLocalFileBytes(String uriOrPath) async {
+  final file = await openFileAsyncOrNull(uriOrPath);
+  if (file == null) {
+    throw FileSystemException('File not found', uriOrPath);
+  }
+  return await file.readAsBytes();
+}
+
 /// Resolve a [Directory] without synchronous SAF queries when app IO overrides
 /// handle `android://` paths.
 Future<Directory> openDirectoryAsync(String path) async {

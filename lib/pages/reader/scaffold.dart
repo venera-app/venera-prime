@@ -11,6 +11,7 @@ class _ReaderScaffold extends StatefulWidget {
 
 class _ReaderScaffoldState extends State<_ReaderScaffold> {
   bool _isOpen = false;
+  bool _barsMounted = false;
   bool _showPageMargin = false;
 
   bool get compactLandscape {
@@ -164,7 +165,8 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   }
 
   void openOrClose() {
-    if (!_isOpen) {
+    final opening = !_isOpen;
+    if (opening) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     } else {
       if (!appdata.settings['showSystemStatusBar']) {
@@ -174,8 +176,17 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       }
     }
     setState(() {
-      _isOpen = !_isOpen;
+      _isOpen = opening;
+      if (opening) _barsMounted = true;
     });
+  }
+
+  void _onBarsAnimationEnd() {
+    if (mounted && !_isOpen && _barsMounted) {
+      setState(() {
+        _barsMounted = false;
+      });
+    }
   }
 
   ReaderOrientationMode rotation = ReaderOrientationMode.automatic;
@@ -245,7 +256,8 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           left: 0,
           right: 0,
           height: topBarHeight + context.padding.top,
-          child: buildTop(),
+          onEnd: _onBarsAnimationEnd,
+          child: buildTop(blur: _barsMounted ? 15 : 0),
         ),
         AnimatedPositioned(
           duration: const Duration(milliseconds: 180),
@@ -254,18 +266,19 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
               : -(bottomBarHeight + MediaQuery.of(context).padding.bottom),
           left: 0,
           right: 0,
-          child: buildBottom(),
+          child: buildBottom(blur: _barsMounted ? 15 : 0),
         ),
       ],
     );
   }
 
-  Widget buildTop() {
+  Widget buildTop({double blur = 15}) {
     final epName = context.reader.widget.chapters?.titles.elementAtOrNull(
       context.reader.chapter - 1,
     );
 
     return BlurEffect(
+      blur: blur,
       child: Container(
         padding: EdgeInsets.only(top: context.padding.top),
         decoration: BoxDecoration(
@@ -482,7 +495,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     }
   }
 
-  Widget buildBottom() {
+  Widget buildBottom({double blur = 15}) {
     // Use maxPage for display (excluding chapter comments page)
     final displayPage = context.reader.page.clamp(1, context.reader.maxPage);
     var text = "E${context.reader.chapter} : P$displayPage";
@@ -742,6 +755,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     );
 
     return BlurEffect(
+      blur: blur,
       child: Container(
         decoration: BoxDecoration(
           color: context.colorScheme.surface.toOpacity(0.92),
@@ -1163,7 +1177,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     var imageKey = context.reader.images![i];
     Uint8List data;
     if (imageKey.startsWith("file://")) {
-      data = await File(imageKey.substring(7)).readAsBytes();
+      data = await readLocalFileBytes(imageKey);
     } else {
       final cached = await CacheManager().readCache(
         "$imageKey@${context.reader.type.sourceKey}@${context.reader.cid}@${context.reader.eid}",
