@@ -443,4 +443,296 @@ void main() {
     expect(updated.chapters!.titles.toList(), ['第1话', '第2话']);
     expect(updated.downloadedChapters, ['z', 'a']);
   });
+
+  test('rebuildChapterIndexes fills missing without deleting or overwriting',
+      () async {
+    final manager = LocalManager();
+    const type = ComicType(781);
+
+    final missingMapDir = Directory('${localDir.path}/NeedIndex')..createSync();
+    Directory('${missingMapDir.path}/ch-b').createSync();
+    Directory('${missingMapDir.path}/ch-a').createSync();
+    final needIndex = LocalComic(
+      id: 'need-index',
+      title: 'Need Index',
+      subtitle: '',
+      tags: const [],
+      directory: 'NeedIndex',
+      chapters: const ComicChapters({
+        'ch-b': '第1话',
+        'ch-a': '特别篇',
+        'ch-c': '未下载',
+      }),
+      cover: 'ch-b/001.jpg',
+      comicType: type,
+      downloadedChapters: const ['ch-a', 'ch-b'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+
+    final existingDir = Directory('${localDir.path}/HasIndex')..createSync();
+    final existingMapFile = File(
+      '${existingDir.path}/${LocalManager.chapterMapFileName}',
+    )..writeAsStringSync(jsonEncode({'chapters': {'old': '旧标题'}}));
+    final hasIndex = LocalComic(
+      id: 'has-index',
+      title: 'Has Index',
+      subtitle: '',
+      tags: const [],
+      directory: 'HasIndex',
+      chapters: const ComicChapters({'new': '新标题'}),
+      cover: 'new/001.jpg',
+      comicType: type,
+      downloadedChapters: const ['new'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+
+    // Pre-existing venera_chapters.json must NOT be deleted when DB has no chapters.
+    final noChaptersDir = Directory('${localDir.path}/Single')..createSync();
+    final noChaptersMap = File(
+      '${noChaptersDir.path}/${LocalManager.chapterMapFileName}',
+    )..writeAsStringSync(jsonEncode({'chapters': {'keep': '保留'}}));
+    final noChapters = LocalComic(
+      id: 'no-chapters',
+      title: 'Single',
+      subtitle: '',
+      tags: const [],
+      directory: 'Single',
+      chapters: null,
+      cover: '001.jpg',
+      comicType: ComicType.local,
+      downloadedChapters: const [],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+
+    final missingDirComic = LocalComic(
+      id: 'missing-dir',
+      title: 'Missing Dir',
+      subtitle: '',
+      tags: const [],
+      directory: 'DoesNotExist',
+      chapters: const ComicChapters({'ch1': '第1话'}),
+      cover: 'ch1/001.jpg',
+      comicType: type,
+      downloadedChapters: const ['ch1'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+
+    final localWithChaptersDir = Directory('${localDir.path}/LocalWithCh')
+      ..createSync();
+    final localWithChapters = LocalComic(
+      id: 'local-with-ch',
+      title: 'Local With Ch',
+      subtitle: '',
+      tags: const [],
+      directory: 'LocalWithCh',
+      chapters: const ComicChapters({'z': '卷一', 'a': '卷二'}),
+      cover: 'z/001.jpg',
+      comicType: ComicType.local,
+      downloadedChapters: const ['z', 'a'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+
+    for (final comic in [
+      needIndex,
+      hasIndex,
+      noChapters,
+      missingDirComic,
+      localWithChapters,
+    ]) {
+      await manager.add(comic);
+    }
+
+    final result = await manager.rebuildChapterIndexes(overwrite: false);
+    expect(result.canceled, isFalse);
+    expect(result.written, 2);
+    expect(result.skippedExisting, 1);
+    expect(result.skippedNoChapters, 1);
+    expect(result.skippedMissingDir, 1);
+    expect(result.failed, 0);
+
+    final needMap =
+        jsonDecode(
+              File('${missingMapDir.path}/${LocalManager.chapterMapFileName}')
+                  .readAsStringSync(),
+            )
+            as Map;
+    expect(needMap['chapters'], {'ch-b': '第1话', 'ch-a': '特别篇'});
+    expect((needMap['chapters'] as Map).keys.toList(), ['ch-b', 'ch-a']);
+
+    final localMap =
+        jsonDecode(
+              File(
+                '${localWithChaptersDir.path}/${LocalManager.chapterMapFileName}',
+              ).readAsStringSync(),
+            )
+            as Map;
+    expect((localMap['chapters'] as Map).keys.toList(), ['z', 'a']);
+    expect(localMap['chapters'], {'z': '卷一', 'a': '卷二'});
+
+    // Existing file preserved in fill-missing mode.
+    expect(
+      (jsonDecode(existingMapFile.readAsStringSync()) as Map)['chapters'],
+      {'old': '旧标题'},
+    );
+    // Single-chapter comic's pre-existing file was NOT deleted.
+    expect(noChaptersMap.existsSync(), isTrue);
+
+    // Overwrite mode rewrites existing file from DB while still preserving
+    // pre-existing file for comics without DB chapters.
+    final overwriteResult = await manager.rebuildChapterIndexes(
+      overwrite: true,
+    );
+    expect(overwriteResult.written, 3);
+    expect(overwriteResult.skippedExisting, 0);
+    expect(overwriteResult.skippedNoChapters, 1);
+    expect(overwriteResult.skippedMissingDir, 1);
+    expect(
+      (jsonDecode(existingMapFile.readAsStringSync()) as Map)['chapters'],
+      {'new': '新标题'},
+    );
+    expect(noChaptersMap.existsSync(), isTrue);
+  });
+
+  test('rebuildChapterIndexes supports subset, deduplication and cancellation',
+      () async {
+    final manager = LocalManager();
+    final d1 = Directory('${localDir.path}/Sub1')..createSync();
+    final d2 = Directory('${localDir.path}/Sub2')..createSync();
+    final c1 = LocalComic(
+      id: 'sub-1',
+      title: 'Sub 1',
+      subtitle: '',
+      tags: const [],
+      directory: 'Sub1',
+      chapters: const ComicChapters({'1': '第1话'}),
+      cover: '1/001.jpg',
+      comicType: ComicType.local,
+      downloadedChapters: const ['1'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+    final c2 = LocalComic(
+      id: 'sub-2',
+      title: 'Sub 2',
+      subtitle: '',
+      tags: const [],
+      directory: 'Sub2',
+      chapters: const ComicChapters({'1': '第1话'}),
+      cover: '1/001.jpg',
+      comicType: ComicType.local,
+      downloadedChapters: const ['1'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+    await manager.add(c1);
+    await manager.add(c2);
+
+    final progressCalls = <(int, int)>[];
+    final subsetResult = await manager.rebuildChapterIndexes(
+      comics: [c1, c1],
+      overwrite: true,
+      onProgress: (processed, total) => progressCalls.add((processed, total)),
+    );
+    expect(subsetResult.written, 1);
+    expect(subsetResult.totalProcessed, 1);
+    expect(progressCalls.first, (0, 1));
+    expect(progressCalls.last, (1, 1));
+    expect(File('${d1.path}/${LocalManager.chapterMapFileName}').existsSync(),
+        isTrue);
+    expect(File('${d2.path}/${LocalManager.chapterMapFileName}').existsSync(),
+        isFalse);
+
+    var checks = 0;
+    final canceledResult = await manager.rebuildChapterIndexes(
+      comics: [c1, c2],
+      overwrite: true,
+      // check 1: before loop, check 2: before c1, check 3: before c2
+      isCanceled: () => ++checks >= 3,
+    );
+    expect(canceledResult.canceled, isTrue);
+    expect(canceledResult.written, 1);
+    expect(File('${d2.path}/${LocalManager.chapterMapFileName}').existsSync(),
+        isFalse);
+
+    // Pre-cancelled before loop does not emit onProgress(0, total).
+    final canceledProgress = <(int, int)>[];
+    final immediateCancel = await manager.rebuildChapterIndexes(
+      comics: [c1, c2],
+      overwrite: true,
+      isCanceled: () => true,
+      onProgress: (processed, total) => canceledProgress.add((processed, total)),
+    );
+    expect(immediateCancel.canceled, isTrue);
+    expect(canceledProgress, isEmpty);
+  });
+
+  test(
+      'rebuildChapterIndexes reports skippedRemoved and SAF null open failure',
+      () async {
+    final manager = LocalManager();
+    final removedComic = LocalComic(
+      id: 'removed-id',
+      title: 'Removed',
+      subtitle: '',
+      tags: const [],
+      directory: 'Removed',
+      chapters: const ComicChapters({'1': '第1话'}),
+      cover: '1/001.jpg',
+      comicType: ComicType.local,
+      downloadedChapters: const ['1'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+    final removedResult = await manager.rebuildChapterIndexes(
+      comics: [removedComic],
+      overwrite: true,
+    );
+    expect(removedResult.skippedRemoved, 1);
+    expect(removedResult.skippedMissingDir, 0);
+
+    final safComic = LocalComic(
+      id: 'saf-id',
+      title: 'SAF Comic',
+      subtitle: '',
+      tags: const [],
+      directory: 'android://tree/comic-1',
+      chapters: const ComicChapters({'1': '第1话'}),
+      cover: '1/001.jpg',
+      comicType: const ComicType(782),
+      downloadedChapters: const ['1'],
+      createdAt: DateTime.utc(2026, 12, 29),
+    );
+    await manager.add(safComic);
+    final existingDir = Directory('${localDir.path}/saf-mock-dir')..createSync();
+    var fileOpenCalls = 0;
+    final safFailResult = await manager.rebuildChapterIndexes(
+      comics: [safComic],
+      overwrite: false,
+      openDirectory: (_) async => existingDir,
+      openFile: (_) async {
+        fileOpenCalls++;
+        return null;
+      },
+    );
+    expect(safFailResult.failed, 1);
+    expect(safFailResult.written, 0);
+    expect(fileOpenCalls, 1);
+
+    final safTarget = File(
+      '${existingDir.path}/${LocalManager.chapterMapFileName}',
+    );
+    fileOpenCalls = 0;
+    final safWriteResult = await manager.rebuildChapterIndexes(
+      comics: [safComic],
+      overwrite: false,
+      openDirectory: (_) async => existingDir,
+      openFile: (_) async {
+        fileOpenCalls++;
+        return safTarget;
+      },
+    );
+    expect(safWriteResult.written, 1);
+    expect(fileOpenCalls, 1);
+    expect(
+      (jsonDecode(safTarget.readAsStringSync()) as Map)['chapters'],
+      {'1': '第1话'},
+    );
+  });
 }

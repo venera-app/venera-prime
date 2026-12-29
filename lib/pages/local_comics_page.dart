@@ -17,6 +17,7 @@ import 'package:venera/pages/favorites/favorites_page.dart';
 import 'package:venera/utils/cbz.dart';
 import 'package:venera/utils/epub.dart';
 import 'package:venera/utils/error_message.dart';
+import 'package:venera/utils/import_comic.dart';
 import 'package:venera/utils/io.dart';
 import 'package:venera/utils/pdf.dart';
 import 'package:venera/utils/translations.dart';
@@ -576,6 +577,137 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
     );
   }
 
+  String _formatChapterIndexResult(ChapterIndexRebuildResult result) {
+    final parts = <String>[
+      'Written @count'.tlParams({'count': result.written}),
+      if (result.skippedExisting > 0)
+        'Skipped @count existing'.tlParams({'count': result.skippedExisting}),
+      if (result.skippedNoChapters > 0)
+        'No chapters @count'.tlParams({'count': result.skippedNoChapters}),
+      if (result.skippedMissingDir > 0)
+        'Missing @count'.tlParams({'count': result.skippedMissingDir}),
+      if (result.skippedRemoved > 0)
+        'Removed @count'.tlParams({'count': result.skippedRemoved}),
+      if (result.failed > 0) 'Failed @count'.tlParams({'count': result.failed}),
+    ];
+    final separator = App.locale.languageCode == 'zh' ? '，' : ', ';
+    final body = parts.join(separator);
+    return result.canceled ? '${"Canceled".tl}: $body' : body;
+  }
+
+  Future<bool?> _showChapterIndexModeDialog(int count) {
+    var overwrite = false;
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => ContentDialog(
+          title: 'Rebuild chapter index'.tl,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text(
+                  'Target: @count comics'.tlParams({'count': count}),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(height: 8),
+              RadioGroup<bool>(
+                groupValue: overwrite,
+                onChanged: (value) {
+                  setDialogState(() {
+                    overwrite = value ?? overwrite;
+                  });
+                },
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RadioListTile<bool>(
+                      title: Text('Fill missing only'.tl),
+                      subtitle: Text(
+                        'Only create missing venera_chapters.json files'.tl,
+                      ),
+                      value: false,
+                    ),
+                    RadioListTile<bool>(
+                      title: Text('Overwrite all'.tl),
+                      subtitle: Text(
+                        'Rewrite venera_chapters.json from database chapter info'
+                            .tl,
+                      ),
+                      value: true,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text('Cancel'.tl),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, overwrite),
+              child: Text('Confirm'.tl),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _rebuildChapterIndex(List<LocalComic>? targetComics) async {
+    final comics = LocalManager.deduplicateComics(
+      targetComics ?? LocalManager().getComics(LocalSortType.timeDesc),
+    );
+    if (comics.isEmpty) {
+      context.showMessage(message: 'No comics to rebuild'.tl);
+      return;
+    }
+
+    final confirmedOverwrite = await _showChapterIndexModeDialog(comics.length);
+    if (confirmedOverwrite == null || !mounted) return;
+
+    var cancelled = false;
+    final loading = showLoadingDialog(
+      context,
+      allowBackground: true,
+      withProgress: true,
+      message: 'Rebuild chapter index'.tl,
+      onCancel: () => cancelled = true,
+    );
+    try {
+      final result = await ImportComic.withLibraryLock(
+        () => LocalManager().rebuildChapterIndexes(
+          comics: comics,
+          overwrite: confirmedOverwrite,
+          isCanceled: () => cancelled,
+          onProgress: (processed, total) {
+            if (total > 0) {
+              loading.setProgress(processed / total);
+              loading.setMessage(
+                '${"Rebuild chapter index".tl} ($processed/$total)',
+              );
+            }
+          },
+        ),
+      );
+      if (mounted) {
+        context.showMessage(message: _formatChapterIndexResult(result));
+      }
+    } catch (error) {
+      loading.fail(error);
+      if (mounted) {
+        context.showMessage(message: formatUserError(error));
+      }
+    } finally {
+      loading.close();
+    }
+  }
+
   Widget buildMultiSelectMenu() {
     return MenuButton(
       entries: [
@@ -583,6 +715,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
           icon: Icons.drive_file_move_outline,
           text: 'Move to folder'.tl,
           onClick: () => _moveComics(selectedComics.keys.toList()),
+        ),
+        MenuEntry(
+          icon: Icons.playlist_add_check_outlined,
+          text: 'Rebuild chapter index'.tl,
+          onClick: () => _rebuildChapterIndex(selectedComics.keys.toList()),
         ),
         MenuEntry(
           icon: Icons.delete_outline,
@@ -710,6 +847,12 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   onClick: () => _setFavoriteFilter(option.filter),
                 ),
             ],
+          ),
+          MenuEntry(
+            key: const ValueKey('local-rebuild-chapter-index'),
+            icon: Icons.playlist_add_check_outlined,
+            text: 'Rebuild chapter index'.tl,
+            onClick: () => _rebuildChapterIndex(null),
           ),
           if (folder != null) ...[
             MenuEntry(
@@ -992,6 +1135,11 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   icon: Icons.drive_file_move_outline,
                   text: 'Move to folder'.tl,
                   onClick: () => _moveComics([c as LocalComic]),
+                ),
+                MenuEntry(
+                  icon: Icons.playlist_add_check_outlined,
+                  text: 'Rebuild chapter index'.tl,
+                  onClick: () => _rebuildChapterIndex([c as LocalComic]),
                 ),
                 MenuEntry(
                   icon: Icons.folder_open,

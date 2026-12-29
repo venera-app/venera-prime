@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:flutter_saf/flutter_saf.dart';
 import 'package:path/path.dart' as path_utils;
@@ -2404,32 +2405,41 @@ class LocalManager with ChangeNotifier {
 
   final Map<String, Future<void>> _chapterMapWriteTails = {};
 
-  Future<void> _writeChapterNamesSerialized(
-    String id,
-    ComicType comicType,
+  static String _chapterMapKey(String baseDir) => baseDir.startsWith('android://')
+      ? baseDir
+      : path_utils.canonicalize(baseDir);
+
+  Future<T> _runChapterMapTask<T>(
     String baseDir,
+    Future<T> Function() action,
   ) {
-    final key = baseDir.startsWith('android://')
-        ? baseDir
-        : path_utils.canonicalize(baseDir);
+    final key = _chapterMapKey(baseDir);
     final previous = _chapterMapWriteTails[key] ?? Future<void>.value();
     final next = previous
         .catchError((Object _) {})
-        .then((_) async {
-          final current = find(id, comicType);
-          if (current == null ||
-              current.chapters == null ||
-              current.downloadedChapters.isEmpty) {
-            await deleteChapterNames(baseDir);
-            return;
-          }
-          await writeChapterNames(current);
-        });
+        .then((_) => action());
     _chapterMapWriteTails[key] = next;
     return next.whenComplete(() {
       if (identical(_chapterMapWriteTails[key], next)) {
         _chapterMapWriteTails.remove(key);
       }
+    });
+  }
+
+  Future<void> _writeChapterNamesSerialized(
+    String id,
+    ComicType comicType,
+    String baseDir,
+  ) {
+    return _runChapterMapTask(baseDir, () async {
+      final current = find(id, comicType);
+      if (current == null ||
+          current.chapters == null ||
+          current.downloadedChapters.isEmpty) {
+        await deleteChapterNames(baseDir);
+        return;
+      }
+      await writeChapterNames(current);
     });
   }
 
@@ -2475,28 +2485,186 @@ class LocalManager with ChangeNotifier {
     return map;
   }
 
+  static Future<ChapterIndexWriteStatus> _writeChapterNamesChecked(
+    LocalComic comic, {
+    required bool overwrite,
+    Future<Directory> Function(String path)? openDirectory,
+    Future<File?> Function(String path)? openFile,
+  }) async {
+    final chapterNames = buildChapterNameMap(comic);
+    if (chapterNames.isEmpty) {
+      return ChapterIndexWriteStatus.skippedNoChapters;
+    }
+    Directory? dir;
+    try {
+      dir = await (openDirectory ?? openDirectoryAsync)(comic.baseDir);
+      if (!await dir.exists()) {
+        return ChapterIndexWriteStatus.skippedMissingDir;
+      }
+      final targetPath = FilePath.join(comic.baseDir, chapterMapFileName);
+      final isSaf = comic.baseDir.startsWith('android://');
+      File? safFile;
+      if (isSaf) {
+        safFile = await (openFile ?? openFileAsyncOrNull)(targetPath);
+        if (safFile == null) {
+          return ChapterIndexWriteStatus.failed;
+        }
+        if (!overwrite && await safFile.exists()) {
+          return ChapterIndexWriteStatus.skippedExisting;
+        }
+      } else if (!overwrite && await File(targetPath).exists()) {
+        return ChapterIndexWriteStatus.skippedExisting;
+      }
+      final content = jsonEncode({'chapters': chapterNames});
+      if (safFile != null) {
+        await safFile.writeAsBytes(utf8.encode(content));
+      } else {
+        await atomicWriteString(File(targetPath), content);
+      }
+      return ChapterIndexWriteStatus.written;
+    } catch (e, s) {
+      if (e is FileSystemException && dir != null) {
+        try {
+          if (!await dir.exists()) {
+            return ChapterIndexWriteStatus.skippedMissingDir;
+          }
+        } catch (existsError) {
+          Log.warning(
+            'LocalManager',
+            'Failed to recheck directory existence for ${comic.baseDir}: $existsError',
+          );
+        }
+      }
+      Log.error('LocalManager', 'Failed to write $chapterMapFileName: $e', s);
+      return ChapterIndexWriteStatus.failed;
+    }
+  }
+
   static Future<void> writeChapterNames(LocalComic comic) async {
     final chapterNames = buildChapterNameMap(comic);
     if (chapterNames.isEmpty) {
       await deleteChapterNames(comic.baseDir);
       return;
     }
-    try {
-      final dir = await openDirectoryAsync(comic.baseDir);
-      if (!await dir.exists()) return;
-      final content = jsonEncode({'chapters': chapterNames});
-      final targetPath = FilePath.join(comic.baseDir, chapterMapFileName);
-      if (comic.baseDir.startsWith('android://')) {
-        final file = await openFileAsync(targetPath);
-        await file.writeAsBytes(utf8.encode(content));
-      } else {
-        await atomicWriteString(File(targetPath), content);
+    await _writeChapterNamesChecked(comic, overwrite: true);
+  }
+
+  static List<LocalComic> deduplicateComics(Iterable<LocalComic> source) {
+    final seen = <(String, int)>{};
+    final result = <LocalComic>[];
+    for (final comic in source) {
+      if (seen.add((comic.id, comic.comicType.value))) {
+        result.add(comic);
       }
-    } on FileSystemException {
-      // Ignore if the comic directory was removed concurrently.
-    } catch (e, s) {
-      Log.error('LocalManager', 'Failed to write $chapterMapFileName: $e', s);
     }
+    return result;
+  }
+
+  Future<ChapterIndexRebuildResult> rebuildChapterIndexes({
+    List<LocalComic>? comics,
+    bool overwrite = false,
+    bool Function()? isCanceled,
+    void Function(int processed, int total)? onProgress,
+    @visibleForTesting Future<Directory> Function(String path)? openDirectory,
+    @visibleForTesting Future<File?> Function(String path)? openFile,
+  }) async {
+    if (isCanceled?.call() == true) {
+      return const ChapterIndexRebuildResult(canceled: true);
+    }
+    final targets = deduplicateComics(
+      comics ?? getComics(LocalSortType.timeDesc),
+    );
+    final total = targets.length;
+    onProgress?.call(0, total);
+
+    var written = 0;
+    var skippedExisting = 0;
+    var skippedNoChapters = 0;
+    var skippedMissingDir = 0;
+    var skippedRemoved = 0;
+    var failed = 0;
+    final frameWatch = Stopwatch()..start();
+    final progressWatch = Stopwatch()..start();
+
+    Future<void> yieldFrameIfNeeded() async {
+      if (frameWatch.elapsedMilliseconds >= 8) {
+        await Future<void>.delayed(Duration.zero);
+        frameWatch.reset();
+      }
+    }
+
+    for (var i = 0; i < total; i++) {
+      if (isCanceled?.call() == true) {
+        return ChapterIndexRebuildResult(
+          written: written,
+          skippedExisting: skippedExisting,
+          skippedNoChapters: skippedNoChapters,
+          skippedMissingDir: skippedMissingDir,
+          skippedRemoved: skippedRemoved,
+          failed: failed,
+          canceled: true,
+        );
+      }
+
+      final snapshot = targets[i];
+      final status = await _runChapterMapTask(snapshot.baseDir, () async {
+        final current = find(snapshot.id, snapshot.comicType);
+        if (current == null) {
+          return ChapterIndexWriteStatus.skippedRemoved;
+        }
+        if (_chapterMapKey(current.baseDir) !=
+            _chapterMapKey(snapshot.baseDir)) {
+          return _runChapterMapTask(current.baseDir, () async {
+            final latest = find(snapshot.id, snapshot.comicType);
+            if (latest == null) {
+              return ChapterIndexWriteStatus.skippedRemoved;
+            }
+            return _writeChapterNamesChecked(
+              latest,
+              overwrite: overwrite,
+              openDirectory: openDirectory,
+              openFile: openFile,
+            );
+          });
+        }
+        return _writeChapterNamesChecked(
+          current,
+          overwrite: overwrite,
+          openDirectory: openDirectory,
+          openFile: openFile,
+        );
+      });
+
+      switch (status) {
+        case ChapterIndexWriteStatus.written:
+          written++;
+        case ChapterIndexWriteStatus.skippedExisting:
+          skippedExisting++;
+        case ChapterIndexWriteStatus.skippedNoChapters:
+          skippedNoChapters++;
+        case ChapterIndexWriteStatus.skippedMissingDir:
+          skippedMissingDir++;
+        case ChapterIndexWriteStatus.skippedRemoved:
+          skippedRemoved++;
+        case ChapterIndexWriteStatus.failed:
+          failed++;
+      }
+
+      await yieldFrameIfNeeded();
+      if (progressWatch.elapsedMilliseconds >= 50 || i + 1 == total) {
+        onProgress?.call(i + 1, total);
+        progressWatch.reset();
+      }
+    }
+
+    return ChapterIndexRebuildResult(
+      written: written,
+      skippedExisting: skippedExisting,
+      skippedNoChapters: skippedNoChapters,
+      skippedMissingDir: skippedMissingDir,
+      skippedRemoved: skippedRemoved,
+      failed: failed,
+    );
   }
 
   static Future<Map<String, String>> readChapterNames(
@@ -2614,6 +2782,43 @@ class LocalRefreshResult {
     this.missing,
     this.canceled,
   );
+}
+
+enum ChapterIndexWriteStatus {
+  written,
+  skippedExisting,
+  skippedNoChapters,
+  skippedMissingDir,
+  skippedRemoved,
+  failed,
+}
+
+class ChapterIndexRebuildResult {
+  final int written;
+  final int skippedExisting;
+  final int skippedNoChapters;
+  final int skippedMissingDir;
+  final int skippedRemoved;
+  final int failed;
+  final bool canceled;
+
+  const ChapterIndexRebuildResult({
+    this.written = 0,
+    this.skippedExisting = 0,
+    this.skippedNoChapters = 0,
+    this.skippedMissingDir = 0,
+    this.skippedRemoved = 0,
+    this.failed = 0,
+    this.canceled = false,
+  });
+
+  int get totalProcessed =>
+      written +
+      skippedExisting +
+      skippedNoChapters +
+      skippedMissingDir +
+      skippedRemoved +
+      failed;
 }
 
 enum LocalSortType {

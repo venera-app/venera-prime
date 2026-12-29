@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +11,7 @@ import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
 import 'package:venera/foundation/local.dart';
+import 'package:venera/foundation/read_later.dart';
 import 'package:venera/pages/local_comics_page.dart';
 import 'package:venera/pages/reader/reader.dart';
 import 'package:venera/utils/io.dart';
@@ -253,4 +257,152 @@ void main() {
       'android://missing',
     ]);
   });
+
+  testWidgets(
+    'top menu and multi-select menu rebuild venera_chapters.json with mode dialog',
+    (tester) async {
+      await fixture.openReader(tester, 'galleryLeftToRight');
+      await tester.pumpWidget(const SizedBox());
+      await fixture.settle(tester);
+      await tester.runAsync(() async {
+        await ReadLaterManager().init();
+      });
+      addTearDown(() => ReadLaterManager().close());
+      final local = LocalManager();
+      final comic = local.getComics(LocalSortType.name).single;
+      final mapFile = File('${comic.baseDir}/${LocalManager.chapterMapFileName}');
+      await tester.runAsync(() async {
+        for (final id in ['first', 'second']) {
+          Directory('${comic.baseDir}/$id').createSync();
+          File('${comic.baseDir}/1.png').copySync('${comic.baseDir}/$id/1.png');
+        }
+        await local.add(
+          LocalComic(
+            id: comic.id,
+            title: comic.title,
+            subtitle: '',
+            tags: [],
+            directory: comic.directory,
+            chapters: const ComicChapters({
+              'second': 'Chapter Two',
+              'first': 'Chapter One',
+            }),
+            cover: comic.cover,
+            comicType: ComicType.local,
+            downloadedChapters: const ['first', 'second'],
+            createdAt: comic.createdAt,
+          ),
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: App.rootNavigatorKey,
+          builder: (context, child) => OverlayWidget(WindowFrame(child!)),
+          home: const LocalComicsPage(),
+        ),
+      );
+      await fixture.settle(tester);
+
+      Future<void> waitForAsyncFile(bool Function() predicate) async {
+        for (var i = 0; i < 40; i++) {
+          if (predicate()) return;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      // Top ... menu -> Fill missing only creates venera_chapters.json.
+      await tester.tap(find.byType(MenuButton).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('local-rebuild-chapter-index')));
+      await tester.pumpAndSettle();
+      expect(find.text('Fill missing only'), findsOneWidget);
+      expect(find.text('Overwrite all'), findsOneWidget);
+      await tester.tap(find.text('Confirm'));
+      await tester.pump();
+      await waitForAsyncFile(() => mapFile.existsSync());
+      await fixture.settle(tester);
+      expect(mapFile.existsSync(), isTrue);
+      var parsed = jsonDecode(mapFile.readAsStringSync()) as Map;
+      expect((parsed['chapters'] as Map).keys.toList(), ['second', 'first']);
+
+      // Overwrite existing file via multi-select menu.
+      await tester.runAsync(() async {
+        mapFile.writeAsStringSync(jsonEncode({'chapters': {'old': 'Old'}}));
+      });
+      await tester.longPress(find.text('Margin test'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(MenuButton).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rebuild chapter index'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Overwrite all'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pump();
+      await waitForAsyncFile(() {
+        if (!mapFile.existsSync()) return false;
+        final data = jsonDecode(mapFile.readAsStringSync()) as Map;
+        final chapters = data['chapters'] as Map?;
+        return chapters != null && chapters.containsKey('second');
+      });
+      await fixture.settle(tester);
+      parsed = jsonDecode(mapFile.readAsStringSync()) as Map;
+      expect(parsed['chapters'], {
+        'second': 'Chapter Two',
+        'first': 'Chapter One',
+      });
+
+      // Single-comic card menu also rebuilds venera_chapters.json.
+      await tester.runAsync(() async {
+        if (mapFile.existsSync()) mapFile.deleteSync();
+      });
+      await tester.tap(find.byIcon(Icons.close).first);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('Margin test'),
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Rebuild chapter index'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Confirm'));
+      await tester.pump();
+      await waitForAsyncFile(() => mapFile.existsSync());
+      await fixture.settle(tester);
+      expect(mapFile.existsSync(), isTrue);
+      parsed = jsonDecode(mapFile.readAsStringSync()) as Map;
+      expect(parsed['chapters'], {
+        'second': 'Chapter Two',
+        'first': 'Chapter One',
+      });
+
+      // Empty library shows a clear message instead of opening the dialog.
+      await tester.runAsync(() async {
+        local.remove(comic.id, comic.comicType);
+      });
+      await fixture.settle(tester);
+      await tester.tap(find.byType(MenuButton).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('local-rebuild-chapter-index')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('No comics to rebuild'), findsOneWidget);
+      expect(find.text('Fill missing only'), findsNothing);
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await fixture.settle(tester);
+    },
+  );
 }
