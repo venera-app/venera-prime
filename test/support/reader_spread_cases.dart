@@ -150,16 +150,17 @@ void registerReaderSpreadTests({bool device = false}) {
       );
       appdata.settings['enableLongPressToZoom'] = true;
       gallery.fingers = 1;
-      final controllers = Map.of(gallery.photoViewControllers as Map);
-      gallery.photoViewControllers.clear();
+      final pages = Map.of(gallery.pageStates as Map);
+      gallery.pageStates.clear();
       gallery.handleLongPressDown(const Offset(100, 100));
       gallery.handleLongPressUp(const Offset(100, 100));
       gallery.handleDoubleTap(const Offset(100, 100));
       expect(gallery.isLongPressing, isFalse);
-      for (final entry in controllers.entries) {
-        gallery.photoViewControllers[entry.key] = entry.value;
+      for (final entry in pages.entries) {
+        gallery.pageStates[entry.key] = entry.value;
       }
-      final dynamic current = gallery.photoViewControllers[state.page];
+      final dynamic currentPage = gallery.pageStates[state.page];
+      final dynamic current = currentPage.controller;
       final initialScale = current.getInitialScale;
       current.getInitialScale = () => null;
       gallery.handleLongPressDown(const Offset(100, 100));
@@ -172,10 +173,10 @@ void registerReaderSpreadTests({bool device = false}) {
         animations++;
       };
       gallery.handleLongPressDown(const Offset(100, 100));
-      gallery.photoViewControllers.remove(state.page);
+      gallery.pageStates.remove(state.page);
       gallery.handleLongPressUp(const Offset(100, 100));
       expect(animations, 1, reason: 'release must not zoom a missing/new page');
-      gallery.photoViewControllers[state.page] = current;
+      gallery.pageStates[state.page] = currentPage;
       current.animateScale = animateScale;
       current.getInitialScale = initialScale;
       gallery.fingers = 0;

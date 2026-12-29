@@ -172,16 +172,22 @@ class _GalleryMode extends StatefulWidget {
   State<_GalleryMode> createState() => _GalleryModeState();
 }
 
+class _GalleryPageEntry {
+  _GalleryPageEntry() : controller = PhotoViewController();
+
+  final PhotoViewController controller;
+  double? unmarginedInitialScale;
+}
+
 class _GalleryModeState extends State<_GalleryMode>
     implements _ImageViewController {
   late PageController controller;
 
   int get preCacheCount => appdata.settings["preloadImageCount"];
 
-  var photoViewControllers = <int, PhotoViewController>{};
+  final pageStates = <int, _GalleryPageEntry>{};
 
   double? _lastPageMargin;
-  final _unmarginedInitialScales = <int, double>{};
   final _pendingSpreadSizes = <int, Size>{};
   bool _spreadSizeUpdateScheduled = false;
   Timer? _spreadSizeRetry;
@@ -233,9 +239,8 @@ class _GalleryModeState extends State<_GalleryMode>
       stream.removeListener(listener);
     }
     _spreadMetadataStreams.clear();
-    final controllers = photoViewControllers.values.toList();
-    photoViewControllers.clear();
-    _unmarginedInitialScales.clear();
+    final controllers = [for (final page in pageStates.values) page.controller];
+    pageStates.clear();
     if (controllers.isNotEmpty) {
       SchedulerBinding.instance.addPostFrameCallback((_) {
         for (final controller in controllers) {
@@ -435,22 +440,21 @@ class _GalleryModeState extends State<_GalleryMode>
         _lastPageMargin = margin;
         if (previousMargin != null && previousMargin != margin) {
           final ratio = (1 - margin * 2) / (1 - previousMargin * 2);
-          for (final entry in photoViewControllers.entries) {
+          for (final entry in pageStates.entries) {
             final (start, end) = getPageImagesRange(entry.key);
             if (end - start != 1 || reader.twoPageSpread) continue;
-            final scale = entry.value.scale;
+            final photoViewController = entry.value.controller;
+            final scale = photoViewController.scale;
             if (scale == null) continue;
-            final initialScale = entry.value.getInitialScale?.call();
+            final initialScale = photoViewController.getInitialScale?.call();
             if (initialScale != null) {
-              _unmarginedInitialScales.putIfAbsent(
-                entry.key,
-                () => initialScale / (1 - previousMargin * 2),
-              );
+              entry.value.unmarginedInitialScale ??=
+                  initialScale / (1 - previousMargin * 2);
             }
             // PhotoView retains its scale when only initialScale changes.
-            entry.value.updateMultiple(
+            photoViewController.updateMultiple(
               scale: scale * ratio,
-              position: entry.value.position * ratio,
+              position: photoViewController.position * ratio,
             );
           }
         }
@@ -504,7 +508,7 @@ class _GalleryModeState extends State<_GalleryMode>
                   endIndex,
                 );
 
-                photoViewControllers[index] ??= PhotoViewController();
+                final pageState = pageStates[index] ??= _GalleryPageEntry();
 
                 if (reader.imagesPerPage == 1 ||
                     (pageImages.length == 1 && !reader.twoPageSpread)) {
@@ -513,7 +517,7 @@ class _GalleryModeState extends State<_GalleryMode>
                     initialScale: margin == 0
                         ? null
                         : PhotoViewComputedScale.contained * (1 - margin * 2),
-                    controller: photoViewControllers[index],
+                    controller: pageState.controller,
                     imageProvider: _createImageProviderFromKey(
                       pageImages[0],
                       context,
@@ -531,7 +535,7 @@ class _GalleryModeState extends State<_GalleryMode>
 
                 return PhotoViewGalleryPageOptions.customChild(
                   childSize: viewportSize,
-                  controller: photoViewControllers[index],
+                  controller: pageState.controller,
                   minScale: PhotoViewComputedScale.contained * 1.0,
                   maxScale: PhotoViewComputedScale.covered * 10.0,
                   child: Padding(
@@ -605,13 +609,13 @@ class _GalleryModeState extends State<_GalleryMode>
               }
               // Keep adjacent controllers because allowImplicitScrolling keeps
               // neighboring PhotoView widgets mounted without rebuilding them.
-              _resetNearbyControllers(i);
-              _pruneDistantControllers(i);
+              _resetNearbyPages(i);
+              _pruneDistantPages(i);
               // A jumpToPage call can rebuild old pages once before layout
               // unmounts them; prune again after the frame settles.
               SchedulerBinding.instance.addPostFrameCallback((_) {
                 if (mounted && reader.page == i) {
-                  _pruneDistantControllers(i);
+                  _pruneDistantPages(i);
                 }
               });
             },
@@ -754,7 +758,7 @@ class _GalleryModeState extends State<_GalleryMode>
       context.readerScaffold.addImageFavorite();
       return;
     }
-    final controller = photoViewControllers[reader.page];
+    final controller = pageStates[reader.page]?.controller;
     final initial = initialScaleForPage();
     if (controller == null || initial == null) return;
     if (reader.twoPageSpread) {
@@ -795,7 +799,7 @@ class _GalleryModeState extends State<_GalleryMode>
     if (!appdata.settings['enableLongPressToZoom'] || fingers != 1) {
       return;
     }
-    final photoViewController = photoViewControllers[reader.page];
+    final photoViewController = pageStates[reader.page]?.controller;
     final initial = initialScaleForPage();
     if (photoViewController == null ||
         initial == null ||
@@ -843,10 +847,10 @@ class _GalleryModeState extends State<_GalleryMode>
 
   bool _isActiveLongPressController(PhotoViewController? controller) =>
       controller != null &&
-      identical(controller, photoViewControllers[reader.page]);
+      identical(controller, pageStates[reader.page]?.controller);
 
-  void _resetNearbyControllers(int activePage) {
-    for (final key in photoViewControllers.keys.toList()) {
+  void _resetNearbyPages(int activePage) {
+    for (final key in pageStates.keys.toList()) {
       if (key == activePage ||
           (key - activePage).abs() > _kRetainedControllerRadius) {
         continue;
@@ -855,14 +859,13 @@ class _GalleryModeState extends State<_GalleryMode>
     }
   }
 
-  void _pruneDistantControllers(int activePage) {
-    final removed = <int, PhotoViewController>{};
-    for (final key in photoViewControllers.keys.toList()) {
+  void _pruneDistantPages(int activePage) {
+    final removed = <int, _GalleryPageEntry>{};
+    for (final key in pageStates.keys.toList()) {
       if ((key - activePage).abs() <= _kRetainedControllerRadius) continue;
-      final controller = photoViewControllers.remove(key);
-      _unmarginedInitialScales.remove(key);
-      if (controller != null) {
-        removed[key] = controller;
+      final pageState = pageStates.remove(key);
+      if (pageState != null) {
+        removed[key] = pageState;
       }
     }
     if (removed.isEmpty) return;
@@ -871,31 +874,31 @@ class _GalleryModeState extends State<_GalleryMode>
         final stillInUse =
             mounted &&
             ((entry.key - reader.page).abs() <= _kRetainedControllerRadius ||
-                identical(photoViewControllers[entry.key], entry.value));
+                identical(pageStates[entry.key], entry.value));
         if (!stillInUse) {
-          entry.value.dispose();
+          entry.value.controller.dispose();
         }
       }
     });
   }
 
   void _resetPageController(int page) {
-    final pageController = photoViewControllers[page];
-    if (pageController == null) return;
+    final photoViewController = pageStates[page]?.controller;
+    if (photoViewController == null) return;
     final initial = initialScaleForPage(page);
     if (initial == null) return;
-    if (pageController.scale == initial &&
-        pageController.position == Offset.zero &&
-        pageController.rotation == 0.0) {
+    if (photoViewController.scale == initial &&
+        photoViewController.position == Offset.zero &&
+        photoViewController.rotation == 0.0) {
       return;
     }
-    if (pageController.animateScale != null) {
-      pageController.animateScale!(initial, Offset.zero);
-      if (pageController.rotation != 0.0) {
-        pageController.updateMultiple(rotation: 0.0);
+    if (photoViewController.animateScale != null) {
+      photoViewController.animateScale!(initial, Offset.zero);
+      if (photoViewController.rotation != 0.0) {
+        photoViewController.updateMultiple(rotation: 0.0);
       }
     } else {
-      pageController.updateMultiple(
+      photoViewController.updateMultiple(
         position: Offset.zero,
         scale: initial,
         rotation: 0.0,
@@ -904,13 +907,14 @@ class _GalleryModeState extends State<_GalleryMode>
   }
 
   double? initialScaleForPage([int? page]) {
-    final targetPage = page ?? reader.page;
-    final unmarginedScale = _unmarginedInitialScales[targetPage];
+    final pageState = pageStates[page ?? reader.page];
+    if (pageState == null) return null;
+    final unmarginedScale = pageState.unmarginedInitialScale;
     if (unmarginedScale != null) {
       return unmarginedScale *
           (1 - readerPageMargin(reader.cid, reader.type.sourceKey) * 2);
     }
-    return photoViewControllers[targetPage]?.getInitialScale?.call();
+    return pageState.controller.getInitialScale?.call();
   }
 
   Timer? keyRepeatTimer;

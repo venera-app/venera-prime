@@ -157,7 +157,7 @@ void main() {
         await pumpFrames(650);
         final page = readerState().page as int;
         final scale =
-            galleryState().photoViewControllers[page]?.scale as double?;
+            galleryState().pageStates[page]?.controller.scale as double?;
         await g.up();
         await pumpFrames(600);
         return scale;
@@ -176,7 +176,7 @@ void main() {
       await tester.flingFrom(center, const Offset(600, 0), 1500);
       await pumpFrames(600);
       expect(readerState().page, 1);
-      expect(galleryState().photoViewControllers[1], isNotNull);
+      expect(galleryState().pageStates[1], isNotNull);
       expect(await longPressAndMeasure(), greaterThan(initial1 * 1.5));
 
       // Stop a fling mid-motion, release, and immediately long-press.
@@ -195,7 +195,8 @@ void main() {
       // reset completes smoothly while keeping long-press zoom working.
       readerState().toPage(1, animate: false);
       await pumpFrames(200);
-      final p1Controller = galleryState().photoViewControllers[1];
+      final p1Controller = galleryState().pageStates[1]?.controller;
+      expect(p1Controller, isNotNull);
       p1Controller.updateMultiple(
         scale: initial1 * 2.0,
         position: const Offset(40, 20),
@@ -206,7 +207,7 @@ void main() {
       expect(readerState().page, 2);
       readerState().toPage(1, animate: false);
       await pumpFrames(200);
-      final returnedController = galleryState().photoViewControllers[1];
+      final returnedController = galleryState().pageStates[1]?.controller;
       expect(returnedController, isNotNull);
       expect(returnedController.scale, closeTo(initial1, 1.0));
       expect(returnedController.position.distance, lessThan(1.0));
@@ -230,20 +231,20 @@ void main() {
       await tester.flingFrom(center, const Offset(600, 0), 1500);
       await pumpFrames(600);
       expect(readerState().page, 1);
-      expect(galleryState().photoViewControllers[1], isNotNull);
+      expect(galleryState().pageStates[1], isNotNull);
       expect(await longPressAndMeasure(), greaterThan(initial1 * 1.5));
 
       // Distant page eviction (>2 pages away) cleans up old controllers.
       readerState().toPage(5, animate: false);
       await pumpFrames(200);
-      expect(galleryState().photoViewControllers.containsKey(1), isFalse);
+      expect(galleryState().pageStates.containsKey(1), isFalse);
 
       // Boundary swipe past last page (totalPages + 1) keeps page 5 controller.
       final initial5 = await waitForInitialScale(5);
       await tester.flingFrom(center, const Offset(-600, 0), 1500);
       await pumpFrames(600);
       expect(readerState().page, 5);
-      expect(galleryState().photoViewControllers[5], isNotNull);
+      expect(galleryState().pageStates[5], isNotNull);
       expect(await longPressAndMeasure(), greaterThan(initial5 * 1.5));
 
       // Returning to page 1 after eviction rebuilds and restores zoom.
