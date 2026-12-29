@@ -5,8 +5,12 @@ This local package vendors the Dart API, native-assets hook and C shim from
 The upstream package archive SHA-256 is
 `0a374a7ddc6e48d671792bd33efd9f46f199389cdcd42561210bd886facbc62e`.
 It is consumed as a direct path dependency, not a global dependency override.
-The build-hook dependencies use `code_assets` 1.2.x and `hooks` 2.0.x to retain
-compatibility with Flutter 3.41's pinned `meta` 1.17 dependency.
+The build-hook dependencies allow `code_assets` 1.2.x–2.x and `hooks` 2.0.x–2.x
+so the app can resolve `pdfrx_engine` / `pdfium_dart` (which require `hooks`
+and `code_assets` 2.2.x) on Flutter 3.50 / Dart 3.14. Note: `hooks 2.2.0` and
+`code_assets 2.2.0` are verified on Flutter 3.50.4 (Android arm64-v8a and Linux
+x64); standalone compatibility with Flutter 3.41's pinned `meta` 1.17 has not
+been re-tested after widening.
 
 The Android arm64-v8a, armeabi-v7a and x86_64 decode-only libraries are rebuilt
 from pinned libavif 1.4.2 and dav1d 1.5.3 sources with 16 KB ELF page alignment.

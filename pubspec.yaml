@@ -89,6 +89,10 @@ dependencies:
   archive: ^4.0.7
   avif_native:
     path: packages/avif_native
+  pdfrx_engine: ^0.11.1
+  pdfium_dart: ^0.4.5
+  ffi: ^2.2.0
+  image: ^4.15.1
 
 dev_dependencies:
   integration_test:

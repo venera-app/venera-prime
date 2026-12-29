@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.graphics.Rect
 import android.view.View
@@ -33,12 +35,19 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : FlutterFragmentActivity() {
+    companion object {
+        private const val MAX_NATIVE_ENCODE_PIXELS = 8_000_000L
+    }
     var volumeListen = VolumeListen()
     var listening = false
 
@@ -50,6 +59,15 @@ class MainActivity : FlutterFragmentActivity() {
     private val sharedTexts = ArrayList<String>()
 
     private var textShareHandler: ((String) -> Unit)? = null
+
+    private val imageEncodeExecutor = Executors.newSingleThreadExecutor()
+    private val isActivityDestroyed = AtomicBoolean(false)
+
+    override fun onDestroy() {
+        isActivityDestroyed.set(true)
+        imageEncodeExecutor.shutdown()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -214,6 +232,50 @@ class MainActivity : FlutterFragmentActivity() {
         selectFileChannel.setMethodCallHandler { req, res ->
             val mimeType = req.arguments<String>()
             openFile(res, mimeType!!)
+        }
+
+        val imageEncodeChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "venera/image_encode")
+        imageEncodeChannel.setMethodCallHandler { req, res ->
+            val pixels = req.argument<ByteArray>("pixels")
+            val width = req.argument<Int>("width")
+            val height = req.argument<Int>("height")
+            val format = req.argument<String>("format")
+            val quality = (req.argument<Int>("quality") ?: 92).coerceIn(1, 100)
+            if (pixels == null || width == null || height == null || format == null || width <= 0 || height <= 0) {
+                res.error("invalid_args", "Invalid image encode arguments", null)
+                return@setMethodCallHandler
+            }
+            val pixelCount = width.toLong() * height.toLong()
+            if (pixelCount > MAX_NATIVE_ENCODE_PIXELS) {
+                res.error("too_large", "Image too large for native encode buffer", null)
+                return@setMethodCallHandler
+            }
+            if (isActivityDestroyed.get()) {
+                res.error("destroyed", "Activity is destroyed", null)
+                return@setMethodCallHandler
+            }
+            try {
+                imageEncodeExecutor.execute {
+                    try {
+                        val jpeg = encodePixelsToJpeg(pixels, width, height, format, quality)
+                        runOnUiThread {
+                            if (!isActivityDestroyed.get() && !isDestroyed && !isFinishing) {
+                                res.success(jpeg)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        runOnUiThread {
+                            if (!isActivityDestroyed.get() && !isDestroyed && !isFinishing) {
+                                res.error("encode_error", e.message, null)
+                            }
+                        }
+                    }
+                }
+            } catch (_: RejectedExecutionException) {
+                if (!isActivityDestroyed.get() && !isDestroyed && !isFinishing) {
+                    res.error("destroyed", "Image encoder is shutting down", null)
+                }
+            }
         }
 
         val shareTextChannel = EventChannel(flutterEngine.dartExecutor.binaryMessenger, "venera/text_share")
@@ -503,6 +565,111 @@ class MainActivity : FlutterFragmentActivity() {
                 it == PackageManager.PERMISSION_GRANTED
             })
             storagePermissionRequest = null
+        }
+    }
+
+    private fun encodePixelsToJpeg(
+        pixels: ByteArray,
+        width: Int,
+        height: Int,
+        format: String,
+        quality: Int
+    ): ByteArray {
+        val countLong = width.toLong() * height.toLong()
+        require(countLong > 0 && countLong <= MAX_NATIVE_ENCODE_PIXELS) { "Invalid pixel count: $countLong" }
+        val count = countLong.toInt()
+        val bpp = when (format) {
+            "gray" -> 1
+            "bgr" -> 3
+            "bgrx", "bgra", "bgraPremul" -> 4
+            else -> throw IllegalArgumentException("Unsupported pixel format: $format")
+        }
+        require(pixels.size.toLong() >= countLong * bpp) {
+            "Pixel buffer too small: ${pixels.size} < ${countLong * bpp}"
+        }
+        val argb = IntArray(count)
+        when (format) {
+            "gray" -> {
+                var i = 0
+                while (i < count) {
+                    val v = pixels[i].toInt() and 0xFF
+                    argb[i] = (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+                    i++
+                }
+            }
+            "bgr" -> {
+                var i = 0
+                var s = 0
+                while (i < count) {
+                    val b = pixels[s].toInt() and 0xFF
+                    val g = pixels[s + 1].toInt() and 0xFF
+                    val r = pixels[s + 2].toInt() and 0xFF
+                    argb[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    i++
+                    s += 3
+                }
+            }
+            "bgrx" -> {
+                var i = 0
+                var s = 0
+                while (i < count) {
+                    val b = pixels[s].toInt() and 0xFF
+                    val g = pixels[s + 1].toInt() and 0xFF
+                    val r = pixels[s + 2].toInt() and 0xFF
+                    argb[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    i++
+                    s += 4
+                }
+            }
+            "bgra" -> {
+                var i = 0
+                var s = 0
+                while (i < count) {
+                    val b = pixels[s].toInt() and 0xFF
+                    val g = pixels[s + 1].toInt() and 0xFF
+                    val r = pixels[s + 2].toInt() and 0xFF
+                    val a = pixels[s + 3].toInt() and 0xFF
+                    if (a == 255) {
+                        argb[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    } else if (a == 0) {
+                        argb[i] = Color.WHITE
+                    } else {
+                        val inv = 255 - a
+                        val outR = (r * a + 255 * inv + 127) / 255
+                        val outG = (g * a + 255 * inv + 127) / 255
+                        val outB = (b * a + 255 * inv + 127) / 255
+                        argb[i] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+                    }
+                    i++
+                    s += 4
+                }
+            }
+            "bgraPremul" -> {
+                var i = 0
+                var s = 0
+                while (i < count) {
+                    val b = pixels[s].toInt() and 0xFF
+                    val g = pixels[s + 1].toInt() and 0xFF
+                    val r = pixels[s + 2].toInt() and 0xFF
+                    val inv = 255 - (pixels[s + 3].toInt() and 0xFF)
+                    val outR = (r + inv).coerceIn(0, 255)
+                    val outG = (g + inv).coerceIn(0, 255)
+                    val outB = (b + inv).coerceIn(0, 255)
+                    argb[i] = (0xFF shl 24) or (outR shl 16) or (outG shl 8) or outB
+                    i++
+                    s += 4
+                }
+            }
+        }
+        val bitmap = Bitmap.createBitmap(argb, width, height, Bitmap.Config.ARGB_8888)
+        return try {
+            val out = ByteArrayOutputStream()
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) {
+                throw IOException("Bitmap.compress returned false")
+            }
+            out.toByteArray()
+        } finally {
+            bitmap.recycle()
         }
     }
 

@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
@@ -16,6 +17,7 @@ import 'package:venera/utils/translations.dart';
 import 'cbz.dart';
 import 'io.dart';
 import 'natural_sort.dart';
+import 'pdf_import.dart';
 
 class _ImportDialogSession {
   _ImportDialogSession({bool withProgress = false}) {
@@ -90,6 +92,8 @@ class ImportComic {
 
   Future<bool> cbz() => _exclusive(_cbz);
   Future<bool> multipleCbz() => _exclusive(_multipleCbz);
+  Future<bool> pdf() => _exclusive(_pdf);
+  Future<bool> multiplePdf() => _exclusive(_multiplePdf);
   Future<bool> ehViewer() => _exclusive(_ehViewer);
   Future<bool> directory(bool single) => _exclusive(() => _directory(single));
   Future<bool> localDownloads() => _exclusive(_localDownloads);
@@ -162,6 +166,263 @@ class ImportComic {
       Log.error('Import Comic', error, stack);
       return false;
     } finally {
+      controller.close();
+    }
+  }
+
+  Future<String?> _promptPdfPassword(
+    String fileName, {
+    required bool wrongPassword,
+  }) async {
+    final context = App.rootContext;
+    if (!context.mounted) return null;
+    final textController = TextEditingController();
+    var obscure = true;
+    try {
+      return await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          return StatefulBuilder(
+            builder: (dialogContext, setState) {
+              return ContentDialog(
+                title: 'Enter PDF password'.tl,
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Password for @name'.tlParams({'name': fileName}),
+                    ).paddingHorizontal(16).paddingBottom(12),
+                    TextField(
+                      controller: textController,
+                      obscureText: obscure,
+                      autofocus: true,
+                      onSubmitted: (value) {
+                        Navigator.of(dialogContext).pop(value);
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Password'.tl,
+                        border: const OutlineInputBorder(),
+                        errorText: wrongPassword
+                            ? 'Incorrect password. Please try again.'.tl
+                            : null,
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscure
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              obscure = !obscure;
+                            });
+                          },
+                        ),
+                      ),
+                    ).paddingHorizontal(16),
+                  ],
+                ),
+                actions: [
+                  Button.text(
+                    onPressed: () => Navigator.of(dialogContext).pop(null),
+                    child: Text('Cancel'.tl),
+                  ),
+                  const SizedBox(width: 8),
+                  Button.filled(
+                    onPressed: () =>
+                        Navigator.of(dialogContext).pop(textController.text),
+                    child: Text('Confirm'.tl),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      textController.dispose();
+    }
+  }
+
+  Future<void> _showPasswordProtectedPdfNotice(List<String> fileNames) async {
+    if (fileNames.isEmpty) return;
+    final context = App.rootContext;
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return ContentDialog(
+          title: 'Password-protected PDFs skipped'.tl,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'The following PDF files require a password. Please import them individually to enter the password:'
+                    .tl,
+              ).paddingHorizontal(16).paddingBottom(8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    fileNames.map((name) => '• $name').join('\n'),
+                  ).paddingHorizontal(16),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            Button.filled(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text('Confirm'.tl),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<bool> _pdf() async {
+    final file = await selectFile(ext: ['pdf']);
+    if (file == null) return false;
+    final session = _beginSession(withProgress: true);
+    if (session == null) return false;
+    final controller = session.controller;
+    LocalComic? importedComic;
+    var registered = false;
+    var passwordAttempt = 0;
+    try {
+      final comic = await PdfImport.import(
+        File(file.path),
+        onProgress: (current, total) {
+          if (total > 0) {
+            controller.setProgress(current / total);
+          }
+        },
+        isCancelled: () => session.cancelled,
+        passwordProvider: () => _promptPdfPassword(
+          file.name,
+          wrongPassword: passwordAttempt++ > 0,
+        ),
+      );
+      importedComic = comic;
+      if (session.cancelled) return false;
+      final ok = await registerComics(
+        {
+          selectedFolder: [comic],
+        },
+        false,
+        controller: controller,
+        isCancelled: () => session.cancelled,
+      );
+      registered = ok;
+      return ok;
+    } on PdfImportCancelledException {
+      return false;
+    } on PdfPasswordRequiredException {
+      final message = trUserError(
+        'Failed to unlock PDF @name. Please check the password and try again.',
+        {'name': file.name},
+      );
+      controller.fail(message);
+      App.rootContext.showMessage(message: message);
+      return false;
+    } catch (error, stack) {
+      controller.fail(error);
+      Log.error('Import Comic', error, stack);
+      App.rootContext.showMessage(message: formatUserError(error));
+      return false;
+    } finally {
+      if (!registered && importedComic != null) {
+        await Directory(importedComic.baseDir).deleteIgnoreError(recursive: true);
+      }
+      // Keep FileSelectResult alive until import completes so its finalizer
+      // cannot delete a cached copy while PDFium is still reading it.
+      if (file.path.isEmpty) {
+        Log.warning('Import Comic', 'Selected PDF path became empty');
+      }
+      controller.close();
+    }
+  }
+
+  Future<bool> _multiplePdf() async {
+    final picker = DirectoryPicker();
+    final dir = await picker.pickDirectory(directAccess: false);
+    if (dir == null) return false;
+    final session = _beginSession(withProgress: true);
+    if (session == null) return false;
+    final controller = session.controller;
+    final comics = <LocalComic>[];
+    final passwordProtectedFiles = <String>[];
+    var registered = false;
+    try {
+      final files = (await dir.list().toList())
+          .whereType<File>()
+          .where((f) => f.extension.toLowerCase() == 'pdf')
+          .toList()
+        ..sort((a, b) => naturalCompare(a.name, b.name));
+      for (var i = 0; i < files.length; i++) {
+        if (session.cancelled) return false;
+        final file = files[i];
+        try {
+          comics.add(
+            await PdfImport.import(
+              file,
+              onProgress: (current, total) {
+                if (total > 0) {
+                  controller.setProgress((i + current / total) / files.length);
+                }
+              },
+              isCancelled: () => session.cancelled,
+            ),
+          );
+        } on PdfImportCancelledException {
+          return false;
+        } on PdfPasswordRequiredException {
+          passwordProtectedFiles.add(file.name);
+          Log.info(
+            'Import Comic',
+            'Skipped password-protected PDF: ${file.name}',
+          );
+        } catch (error, stack) {
+          controller.addError('${file.name}: ${formatUserError(error)}');
+          Log.error('Import Comic', error, stack);
+        }
+        controller.setProgress((i + 1) / files.length);
+      }
+      if (session.cancelled) return false;
+      if (comics.isEmpty) {
+        if (passwordProtectedFiles.isNotEmpty) {
+          controller.close();
+          await _showPasswordProtectedPdfNotice(passwordProtectedFiles);
+        } else {
+          controller.addError('No valid comics found'.tl);
+          App.rootContext.showMessage(message: 'No valid comics found'.tl);
+        }
+        return false;
+      }
+      final ok = await registerComics(
+        {selectedFolder: comics},
+        false,
+        controller: controller,
+        isCancelled: () => session.cancelled,
+      );
+      registered = ok;
+      if (!session.cancelled && passwordProtectedFiles.isNotEmpty) {
+        await _showPasswordProtectedPdfNotice(passwordProtectedFiles);
+      }
+      return ok;
+    } catch (error, stack) {
+      controller.fail(error);
+      Log.error('Import Comic', error, stack);
+      return false;
+    } finally {
+      if (!registered && comics.isNotEmpty) {
+        for (final comic in comics) {
+          await Directory(comic.baseDir).deleteIgnoreError(recursive: true);
+        }
+      }
       controller.close();
     }
   }

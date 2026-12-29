@@ -21,6 +21,9 @@ class FileType {
   }
 }
 
+/// Magic bytes identifying a PDF header (`%PDF-`).
+const List<int> pdfMagicBytes = [0x25, 0x50, 0x44, 0x46, 0x2D];
+
 final _resolver = MimeTypeResolver()
   // zip
   ..addMagicNumber([0x50, 0x4B], 'application/zip')
@@ -34,7 +37,9 @@ final _resolver = MimeTypeResolver()
     0x1C,
   ], 'application/x-7z-compressed')
   // rar
-  ..addMagicNumber([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07], 'application/vnd.rar');
+  ..addMagicNumber([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07], 'application/vnd.rar')
+  // pdf
+  ..addMagicNumber(pdfMagicBytes, 'application/pdf');
 
 int _uint32(List<int> data, int offset) =>
     (data[offset] << 24) |

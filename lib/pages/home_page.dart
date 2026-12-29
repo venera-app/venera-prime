@@ -1017,6 +1017,8 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
       "Select a directory which contains the comic directories.".tl,
       "Select an archive file (cbz, zip, 7z, cb7)".tl,
       "Select a directory which contains multiple archive files.".tl,
+      "Select a PDF file (.pdf)".tl,
+      "Select a directory which contains multiple PDF files.".tl,
       "Select an EhViewer database and a download folder.".tl,
       "Scan the current local path and restore the local database.".tl,
     ][type];
@@ -1025,6 +1027,8 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
       "Multiple Comics".tl,
       "An archive file".tl,
       "Multiple archive files".tl,
+      "A PDF file".tl,
+      "Multiple PDF files".tl,
       "EhViewer downloads".tl,
       "Restore local downloads".tl,
     ];
@@ -1049,7 +1053,7 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
               onChanged: (value) {
                 setState(() {
                   type = value ?? type;
-                  if (type == 5) {
+                  if (type == 7) {
                     selectedFolder = null;
                   }
                 });
@@ -1065,7 +1069,7 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
                       value: index,
                     );
                   }),
-                  if (type != 4 && type != 5)
+                  if (type != 6 && type != 7)
                     ListTile(
                       title: Text("Add to favorites".tl),
                       trailing: Select(
@@ -1081,9 +1085,7 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
                     ).paddingHorizontal(8),
                   if (!App.isIOS &&
                       !App.isMacOS &&
-                      type != 2 &&
-                      type != 3 &&
-                      type != 5)
+                      (type == 0 || type == 1 || type == 6))
                     CheckboxListTile(
                       enabled: true,
                       title: Text("Copy to app local path".tl),
@@ -1154,8 +1156,10 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
       1 => await importer.directory(false),
       2 => await importer.cbz(),
       3 => await importer.multipleCbz(),
-      4 => await importer.ehViewer(),
-      5 => await importer.localDownloads(),
+      4 => await importer.pdf(),
+      5 => await importer.multiplePdf(),
+      6 => await importer.ehViewer(),
+      7 => await importer.localDownloads(),
       int() => true,
     };
     if (!mounted) return;

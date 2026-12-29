@@ -72,3 +72,24 @@ Currently, Venera supports the following archive formats:
 - `.cb7`
 - `.zip`
 - `.7z`
+
+## PDF
+
+Venera supports importing comics from `.pdf` files.
+
+During import, each PDF page is converted into a local image stored inside the
+app's local library directory (`LocalManager().path/<title>/`). The original PDF
+file is not kept as a reference after import completes.
+
+- Single-image full-page `DeviceGray`/`DeviceRGB` JPEG (`DCTDecode`) pages
+  without rotation, overlays, or heavy clipping are extracted losslessly with
+  zero re-encoding.
+- Other single full-page embedded raster images without rotation, overlays,
+  transparency, or clipping (within the pixel cap) are extracted at their
+  native pixel resolution.
+- Pages with multiple images, rotation, overlays, clipping, or oversized
+  embedded images are automatically rendered as JPEG images (using native
+  `Bitmap.compress` on Android for pages up to 8 MP).
+- Single PDF import prompts for a password when opening an encrypted PDF.
+- Batch PDF import skips password-protected PDFs and lists their file names
+  afterwards so you can import them individually.
