@@ -38,15 +38,18 @@ class CachedImageProvider
 
   @override
   Future<Uint8List> load(chunkEvents, checkStop) async {
-    while(loadingCount > _kMaxLoadingCount) {
-      await Future.delayed(const Duration(milliseconds: 100));
-      checkStop();
+    final isLocalFile = url.startsWith("file://");
+    if (!isLocalFile) {
+      while (loadingCount > _kMaxLoadingCount) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        checkStop();
+      }
+      loadingCount++;
     }
-    loadingCount++;
     try {
-      if(url.startsWith("file://")) {
+      if (isLocalFile) {
         var file = File(url.substring(7));
-        return file.readAsBytes();
+        return await file.readAsBytes();
       }
       await for (var progress in ImageDownloader.loadThumbnail(url, sourceKey, cid)) {
         checkStop();
@@ -79,7 +82,9 @@ class CachedImageProvider
       rethrow;
     }
     finally {
-      loadingCount--;
+      if (!isLocalFile) {
+        loadingCount--;
+      }
     }
   }
 

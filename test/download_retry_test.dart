@@ -129,7 +129,7 @@ void main() {
             await IOOverrides.runWithIOOverrides(() async {
               task!.resume();
               await completed.future.timeout(const Duration(seconds: 5));
-              await task.settled;
+              await task!.settled;
             }, _ListingOverrides(pages.path));
             expect(task.isError, isFalse);
             expect(task.progress, 1);

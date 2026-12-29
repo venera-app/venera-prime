@@ -11,7 +11,7 @@ dependencies:
   code_assets: ^1.2.1
   crypto: ^3.0.7
   ffi: ^2.1.4
-  # Flutter 3.41 pins meta 1.17; hooks >=2.1 requires meta >=1.19.
+  # Keep hooks pinned below 2.1 until hooks >=2.1 is explicitly verified.
   hooks: '>=2.0.2 <2.1.0'
 
 publish_to: none
