@@ -9,6 +9,41 @@ rootProject.buildDir = "../build"
 subprojects {
     project.buildDir = "${rootProject.buildDir}/${project.name}"
 }
+// AGP 9 removed proguard-android.txt; flutter_inappwebview_android (1.2.0-beta.3, from
+// flutter_inappwebview 6.2.0-beta.3 / 3ef899b3) still references it in build.gradle.
+// Redirect to proguard-android-optimize.txt until upstream updates.
+subprojects { project ->
+    if (project.name == "flutter_inappwebview_android") {
+        project.pluginManager.withPlugin("com.android.library") {
+            def androidExt = project.extensions.findByName("android")
+            if (androidExt != null) {
+                def orig = androidExt.metaClass.getMetaMethod("getDefaultProguardFile", String)
+                if (orig != null) {
+                    androidExt.metaClass.getDefaultProguardFile = { String name ->
+                        def resolved = name == "proguard-android.txt" ? "proguard-android-optimize.txt" : name
+                        return orig.invoke(delegate, resolved)
+                    }
+                }
+            }
+        }
+    }
+}
+subprojects { project ->
+    def alignAndroidSdk = {
+        if (project.hasProperty("android")) {
+            project.android.ndkVersion = "28.0.13004108"
+            // Align older plugins (e.g. zip_flutter, rhttp) to app compileSdk 36 so CI does not need android-34.
+            if (project.android.compileSdk != null && project.android.compileSdk < 36) {
+                project.android.compileSdk = 36
+            }
+        }
+    }
+    if (project.state.executed) {
+        alignAndroidSdk()
+    } else {
+        project.afterEvaluate { alignAndroidSdk() }
+    }
+}
 subprojects {
     project.evaluationDependsOn(":app")
 }

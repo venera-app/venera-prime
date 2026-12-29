@@ -2,7 +2,7 @@
 
 
 # venera-prime
-[![flutter](https://img.shields.io/badge/flutter-3.47.9-blue)](https://flutter.dev/)
+[![flutter](https://img.shields.io/badge/flutter-3.50.4-blue)](https://flutter.dev/)
 
 
 This is an unofficial fork of Venera, independently maintained by a third party.
