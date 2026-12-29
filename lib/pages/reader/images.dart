@@ -222,6 +222,9 @@ class _GalleryModeState extends State<_GalleryMode>
     }
   }
 
+  // Retain adjacent pages kept mounted by allowImplicitScrolling.
+  static const _kRetainedControllerRadius = 2;
+
   @override
   void dispose() {
     _spreadSizeRetry?.cancel();
@@ -230,6 +233,16 @@ class _GalleryModeState extends State<_GalleryMode>
       stream.removeListener(listener);
     }
     _spreadMetadataStreams.clear();
+    final controllers = photoViewControllers.values.toList();
+    photoViewControllers.clear();
+    _unmarginedInitialScales.clear();
+    if (controllers.isNotEmpty) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        for (final controller in controllers) {
+          controller.dispose();
+        }
+      });
+    }
     super.dispose();
   }
 
@@ -453,11 +466,10 @@ class _GalleryModeState extends State<_GalleryMode>
           },
           onPointerMove: (event) {
             if (isLongPressing) {
-              var controller = photoViewControllers[reader.page]!;
-              Offset value = event.delta;
-              if (isLongPressing) {
-                controller.updateMultiple(
-                  position: controller.position + value,
+              final controller = _longPressController;
+              if (_isActiveLongPressController(controller)) {
+                controller!.updateMultiple(
+                  position: controller.position + event.delta,
                 );
               }
             }
@@ -576,10 +588,12 @@ class _GalleryModeState extends State<_GalleryMode>
                     !reader.toPrevChapter(toLastPage: true)) {
                   controller.jumpToPage(1);
                 }
+                return;
               } else if (i == totalPages + 1) {
                 if (reader.isLastChapterOfGroup || !reader.toNextChapter()) {
                   controller.jumpToPage(totalPages);
                 }
+                return;
               } else {
                 reader.setPage(i);
                 context.readerScaffold.update();
@@ -589,14 +603,17 @@ class _GalleryModeState extends State<_GalleryMode>
                   context.readerScaffold.openOrClose();
                 }
               }
-              // Remove other pages' controllers to reset their state.
-              var keys = photoViewControllers.keys.toList();
-              for (var key in keys) {
-                if (key != i) {
-                  photoViewControllers.remove(key);
-                  _unmarginedInitialScales.remove(key);
+              // Keep adjacent controllers because allowImplicitScrolling keeps
+              // neighboring PhotoView widgets mounted without rebuilding them.
+              _resetNearbyControllers(i);
+              _pruneDistantControllers(i);
+              // A jumpToPage call can rebuild old pages once before layout
+              // unmounts them; prune again after the frame settles.
+              SchedulerBinding.instance.addPostFrameCallback((_) {
+                if (mounted && reader.page == i) {
+                  _pruneDistantControllers(i);
                 }
-              }
+              });
             },
           ),
         );
@@ -813,7 +830,7 @@ class _GalleryModeState extends State<_GalleryMode>
     _longPressController = null;
     _longPressInitialScale = null;
     if (_longPressChapter == reader.eid &&
-        identical(controller, photoViewControllers[reader.page]) &&
+        _isActiveLongPressController(controller) &&
         initial != null) {
       controller?.animateScale?.call(initial);
     }
@@ -824,13 +841,76 @@ class _GalleryModeState extends State<_GalleryMode>
   PhotoViewController? _longPressController;
   double? _longPressInitialScale;
 
-  double? initialScaleForPage() {
-    final unmarginedScale = _unmarginedInitialScales[reader.page];
+  bool _isActiveLongPressController(PhotoViewController? controller) =>
+      controller != null &&
+      identical(controller, photoViewControllers[reader.page]);
+
+  void _resetNearbyControllers(int activePage) {
+    for (final key in photoViewControllers.keys.toList()) {
+      if (key == activePage ||
+          (key - activePage).abs() > _kRetainedControllerRadius) {
+        continue;
+      }
+      _resetPageController(key);
+    }
+  }
+
+  void _pruneDistantControllers(int activePage) {
+    final removed = <int, PhotoViewController>{};
+    for (final key in photoViewControllers.keys.toList()) {
+      if ((key - activePage).abs() <= _kRetainedControllerRadius) continue;
+      final controller = photoViewControllers.remove(key);
+      _unmarginedInitialScales.remove(key);
+      if (controller != null) {
+        removed[key] = controller;
+      }
+    }
+    if (removed.isEmpty) return;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      for (final entry in removed.entries) {
+        final stillInUse =
+            mounted &&
+            ((entry.key - reader.page).abs() <= _kRetainedControllerRadius ||
+                identical(photoViewControllers[entry.key], entry.value));
+        if (!stillInUse) {
+          entry.value.dispose();
+        }
+      }
+    });
+  }
+
+  void _resetPageController(int page) {
+    final pageController = photoViewControllers[page];
+    if (pageController == null) return;
+    final initial = initialScaleForPage(page);
+    if (initial == null) return;
+    if (pageController.scale == initial &&
+        pageController.position == Offset.zero &&
+        pageController.rotation == 0.0) {
+      return;
+    }
+    if (pageController.animateScale != null) {
+      pageController.animateScale!(initial, Offset.zero);
+      if (pageController.rotation != 0.0) {
+        pageController.updateMultiple(rotation: 0.0);
+      }
+    } else {
+      pageController.updateMultiple(
+        position: Offset.zero,
+        scale: initial,
+        rotation: 0.0,
+      );
+    }
+  }
+
+  double? initialScaleForPage([int? page]) {
+    final targetPage = page ?? reader.page;
+    final unmarginedScale = _unmarginedInitialScales[targetPage];
     if (unmarginedScale != null) {
       return unmarginedScale *
           (1 - readerPageMargin(reader.cid, reader.type.sourceKey) * 2);
     }
-    return photoViewControllers[reader.page]?.getInitialScale?.call();
+    return photoViewControllers[targetPage]?.getInitialScale?.call();
   }
 
   Timer? keyRepeatTimer;
